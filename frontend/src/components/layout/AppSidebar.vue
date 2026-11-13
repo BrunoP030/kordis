@@ -111,4 +111,21 @@ const itensVisiveis = computed(() => navigation.filter((item) => authStore.tem(i
 .sidebar__label {
   font-size: 0.9rem;
 }
+
+/* Recolhida (três traços): só ícones, centralizados e sem sobras laterais. */
+.sidebar--collapsed .sidebar__brand {
+  justify-content: center;
+  gap: 0;
+  padding: 0;
+}
+.sidebar--collapsed .sidebar__nav {
+  padding: 0.75rem 0;
+  align-items: stretch;
+}
+.sidebar--collapsed .sidebar__item {
+  justify-content: center;
+  padding: 0.65rem 0;
+  gap: 0;
+  margin: 0 0.5rem;
+}
 </style>

@@ -1,42 +1,101 @@
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { DialogComponent as EjsDialog } from '@syncfusion/ej2-vue-popups'
 import { DropDownListComponent as EjsDropdownlist } from '@syncfusion/ej2-vue-dropdowns'
-import { TextBoxComponent as EjsTextbox } from '@syncfusion/ej2-vue-inputs'
 import { DateTimePickerComponent as EjsDatetimepicker, DatePickerComponent as EjsDatepicker } from '@syncfusion/ej2-vue-calendars'
 import { ButtonComponent as EjsButton } from '@syncfusion/ej2-vue-buttons'
 import { useAuthStore } from '../../stores/auth'
 import { useBedPresenter } from '../../presenters/useBedPresenter'
+import opcoesService from '../../services/opcoesService'
 
 const auth = useAuthStore()
 const { leitos, carregando, erro, mudarStatus } = useBedPresenter()
-// Só quem gerencia leitos (enfermeiros) abre o modal; os demais perfis apenas visualizam.
+// Só quem gerencia leitos (enfermeiros) altera o status; os demais perfis apenas visualizam.
 const podeGerenciar = computed(() => auth.tem('leitos.gerenciar'))
 
 // Verde = vago, azul = ocupado, amarelo = aguardando higienização.
 const STATUS = {
-  disponivel: { texto: 'Vago', icone: 'check_circle' },
-  ocupado: { texto: 'Ocupado', icone: 'bed' },
-  limpeza: { texto: 'Aguardando Higienização', icone: 'cleaning_services' },
+  disponivel: { texto: 'Vago', curto: 'Vago', plural: 'Vagos', icone: 'check_circle' },
+  ocupado: { texto: 'Ocupado', curto: 'Ocupado', plural: 'Ocupados', icone: 'bed' },
+  limpeza: { texto: 'Aguardando Higienização', curto: 'Higienização', plural: 'Higienização', icone: 'cleaning_services' },
 }
 const OPCOES_STATUS = Object.entries(STATUS).map(([valor, { texto }]) => ({ valor, texto }))
 
-// ---------- Filtro ----------
+// ---------- Busca e filtro ----------
+const busca = ref('')
 const filtro = ref('todos')
+
+// Sem acento e sem diferença de maiúsculas: "medico" acha "Médico".
+const normalizar = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+
+// Pesquisa por código do leito, paciente, médico, setor e andar.
+const leitosBuscados = computed(() => {
+  const termo = normalizar(busca.value).trim()
+  if (!termo) return leitos.value
+  return leitos.value.filter((l) =>
+    [l.Codigo, l.Paciente, l.Medico, l.Setor, l.Andar].some((campo) => normalizar(campo).includes(termo))
+  )
+})
 const contagem = computed(() => ({
-  todos: leitos.value.length,
-  ...Object.fromEntries(Object.keys(STATUS).map((s) => [s, leitos.value.filter((l) => l.Status === s).length])),
+  todos: leitosBuscados.value.length,
+  ...Object.fromEntries(Object.keys(STATUS).map((s) => [s, leitosBuscados.value.filter((l) => l.Status === s).length])),
 }))
 const leitosFiltrados = computed(() =>
-  filtro.value === 'todos' ? leitos.value : leitos.value.filter((l) => l.Status === filtro.value)
+  filtro.value === 'todos' ? leitosBuscados.value : leitosBuscados.value.filter((l) => l.Status === filtro.value)
 )
+
+// Agrupa por Andar › Setor (cadastrados em Cadastro); leitos sem setor ficam num grupo à parte.
+const grupos = computed(() => {
+  const mapa = new Map()
+  for (const l of leitosFiltrados.value) {
+    const chave = l.SetorId ?? 'sem'
+    if (!mapa.has(chave)) {
+      mapa.set(chave, {
+        chave,
+        titulo: l.SetorId ? `${l.Andar} › ${l.Setor}` : 'Sem setor definido',
+        ordem: l.SetorId ? l.AndarNumero : Number.MAX_SAFE_INTEGER,
+        leitos: [],
+      })
+    }
+    mapa.get(chave).leitos.push(l)
+  }
+  return [...mapa.values()].sort((a, b) => a.ordem - b.ordem || a.titulo.localeCompare(b.titulo, 'pt-BR'))
+})
+
+// ---------- Tempo no status atual ----------
+const agora = ref(Date.now())
+let relogio = null
+onMounted(() => { relogio = setInterval(() => { agora.value = Date.now() }, 30000) })
+onBeforeUnmount(() => clearInterval(relogio))
+
+function tempoNoStatus(iso) {
+  if (!iso) return '—'
+  const min = Math.max(0, Math.floor((agora.value - new Date(iso).getTime()) / 60000))
+  if (min < 1) return 'agora'
+  if (min < 60) return `${min} min`
+  const h = Math.floor(min / 60)
+  if (h < 24) return `${h} h ${String(min % 60).padStart(2, '0')} min`
+  return `${Math.floor(h / 24)} d ${h % 24} h`
+}
 
 // ---------- Modal "Alterar Status do Leito" ----------
 const dialogo = ref(null)
 const enviando = ref(false)
 const leitoAtual = ref(null)
 const erros = reactive({})
-const form = reactive({ status: null, paciente_nome: '', entrada_em: null, previsao_alta: null })
+const form = reactive({ status: null, paciente_id: null, medico_id: null, entrada_em: null, previsao_alta: null })
+const pacientes = ref([])
+const medicos = ref([])
+
+async function carregarOpcoes() {
+  try {
+    const [lista, cadastros] = await Promise.all([opcoesService.pacientes(), opcoesService.cadastros()])
+    pacientes.value = lista
+    medicos.value = cadastros.Medicos ?? []
+  } catch {
+    erros.geral = 'Não foi possível carregar a lista de pacientes.'
+  }
+}
 
 function abrirModal(leito) {
   if (!podeGerenciar.value) return
@@ -44,10 +103,12 @@ function abrirModal(leito) {
   Object.keys(erros).forEach((k) => delete erros[k])
   Object.assign(form, {
     status: leito.Status,
-    paciente_nome: leito.Paciente ?? '',
+    paciente_id: leito.PacienteId ?? null,
+    medico_id: leito.MedicoId ?? null,
     entrada_em: new Date(),
     previsao_alta: null,
   })
+  carregarOpcoes()
   dialogo.value?.show()
 }
 
@@ -60,7 +121,7 @@ function validar() {
   Object.keys(erros).forEach((k) => delete erros[k])
   if (!form.status) erros.status = 'O status é obrigatório.'
   if (form.status === 'ocupado') {
-    if (!form.paciente_nome.trim()) erros.paciente_nome = 'Informe o paciente para ocupar o leito.'
+    if (!form.paciente_id) erros.paciente_id = 'Selecione o paciente para ocupar o leito.'
     if (!form.entrada_em) erros.entrada_em = 'Informe a data/hora de entrada.'
     else if (form.previsao_alta && paraData(form.previsao_alta) < paraData(form.entrada_em)) {
       erros.previsao_alta = 'A previsão de alta não pode ser antes da entrada.'
@@ -74,7 +135,8 @@ async function salvar() {
   enviando.value = true
   const extras = form.status === 'ocupado'
     ? {
-        paciente_nome: form.paciente_nome.trim(),
+        paciente_id: form.paciente_id,
+        medico_id: form.medico_id || null,
         entrada_em: paraDataHora(form.entrada_em),
         previsao_alta: form.previsao_alta ? paraData(form.previsao_alta) : null,
       }
@@ -94,6 +156,22 @@ async function salvar() {
   <section class="painel">
     <header class="cabecalho">
       <h1 class="titulo">Acompanhamento de Leitos</h1>
+    </header>
+
+    <div class="barra">
+      <label class="busca">
+        <span class="material-icons busca-icone" aria-hidden="true">search</span>
+        <input
+          v-model="busca"
+          class="busca-input"
+          type="search"
+          placeholder="Buscar por leito (ex.: 201), paciente, médico, setor ou andar"
+          aria-label="Buscar leitos"
+        />
+        <button v-if="busca" type="button" class="busca-limpar" aria-label="Limpar busca" @click="busca = ''">
+          <span class="material-icons" aria-hidden="true">close</span>
+        </button>
+      </label>
 
       <div class="filtros" role="group" aria-label="Filtrar leitos por status">
         <button
@@ -110,41 +188,63 @@ async function salvar() {
           type="button"
           @click="filtro = chave"
         >
-          <span class="bolinha" aria-hidden="true"></span>{{ info.texto }} <span class="contagem">{{ contagem[chave] }}</span>
+          <span class="bolinha" aria-hidden="true"></span>{{ info.plural }} <span class="contagem">{{ contagem[chave] }}</span>
         </button>
       </div>
-    </header>
+    </div>
 
     <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
-    <p v-if="!carregando && !leitosFiltrados.length" class="vazio">Nenhum leito para exibir.</p>
+    <p v-if="!carregando && !leitosFiltrados.length" class="vazio">
+      {{ busca ? `Nenhum leito encontrado para "${busca}".` : 'Nenhum leito para exibir.' }}
+    </p>
 
-    <div class="grade">
-      <component
-        :is="podeGerenciar ? 'button' : 'article'"
-        v-for="leito in leitosFiltrados"
-        :key="leito.Id"
-        class="leito"
-        :class="[`leito-${leito.Status}`, { clicavel: podeGerenciar }]"
-        :type="podeGerenciar ? 'button' : undefined"
-        :title="podeGerenciar ? `Alterar o status do ${leito.Codigo}` : `${leito.Codigo} — ${leito.StatusLabel}`"
-        @click="abrirModal(leito)"
-      >
-        <div class="leito-topo">
-          <strong class="leito-codigo">{{ leito.Codigo }}</strong>
-          <span class="material-icons leito-icone" aria-hidden="true">{{ STATUS[leito.Status].icone }}</span>
-        </div>
-        <span class="leito-status">{{ leito.StatusLabel }}</span>
+    <section v-for="grupo in grupos" :key="grupo.chave" class="grupo">
+      <h2 class="grupo-titulo">{{ grupo.titulo }} <span class="contagem">{{ grupo.leitos.length }}</span></h2>
+      <div class="grade">
+        <article v-for="leito in grupo.leitos" :key="leito.Id" class="leito" :class="`leito-${leito.Status}`">
+          <header class="leito-cabecalho">
+            <div class="leito-id">
+              <strong class="leito-codigo">{{ leito.Codigo }}</strong>
+              <span v-if="leito.Setor" class="leito-local" :title="`${leito.Andar} › ${leito.Setor}`">
+                {{ leito.Andar }} · {{ leito.Setor }}
+              </span>
+            </div>
+            <span class="leito-badge">
+              <span class="material-icons" aria-hidden="true">{{ STATUS[leito.Status].icone }}</span>
+              {{ STATUS[leito.Status].curto }}
+            </span>
+          </header>
 
-        <dl v-if="leito.Status === 'ocupado'" class="leito-dados">
-          <div><dt>Paciente</dt><dd>{{ leito.Paciente }}</dd></div>
-          <div><dt>Entrada</dt><dd>{{ leito.Entrada ?? '—' }}</dd></div>
-          <div><dt>Previsão de alta</dt><dd>{{ leito.PrevisaoAlta ?? '—' }}</dd></div>
-        </dl>
-        <dl v-else-if="leito.Status === 'limpeza'" class="leito-dados">
-          <div><dt>Registrado por</dt><dd>{{ leito.Responsavel ?? '—' }}</dd></div>
-        </dl>
-      </component>
-    </div>
+          <div class="leito-corpo">
+            <template v-if="leito.Status === 'ocupado'">
+              <p class="leito-paciente"><span class="material-icons" aria-hidden="true">person</span>{{ leito.Paciente ?? 'Paciente não informado' }}</p>
+              <p class="leito-linha"><span class="material-icons" aria-hidden="true">medical_services</span>{{ leito.Medico ?? 'Médico não informado' }}</p>
+              <p v-if="leito.PrevisaoAlta" class="leito-linha"><span class="material-icons" aria-hidden="true">event_available</span>Alta prevista: {{ leito.PrevisaoAlta }}</p>
+            </template>
+            <template v-else-if="leito.Status === 'limpeza'">
+              <p class="leito-paciente leito-paciente--vazio"><span class="material-icons" aria-hidden="true">cleaning_services</span>Aguardando higienização</p>
+              <p v-if="leito.Responsavel" class="leito-linha"><span class="material-icons" aria-hidden="true">person</span>Registrado por {{ leito.Responsavel }}</p>
+            </template>
+            <p v-else class="leito-paciente leito-paciente--vazio"><span class="material-icons" aria-hidden="true">check_circle</span>Disponível para admissão</p>
+          </div>
+
+          <footer class="leito-rodape">
+            <span class="leito-tempo" title="Tempo no status atual">
+              <span class="material-icons" aria-hidden="true">schedule</span>{{ tempoNoStatus(leito.DesdeEm) }}
+            </span>
+            <button
+              v-if="podeGerenciar"
+              type="button"
+              class="leito-acao"
+              :title="`Alterar o status do ${leito.Codigo}`"
+              @click="abrirModal(leito)"
+            >
+              <span class="material-icons" aria-hidden="true">swap_horiz</span>Alterar status
+            </button>
+          </footer>
+        </article>
+      </div>
+    </section>
 
     <ejs-dialog
       v-if="podeGerenciar"
@@ -169,13 +269,30 @@ async function salvar() {
         </label>
 
         <p v-if="form.status === 'limpeza' && leitoAtual?.Status !== 'limpeza'" class="aviso">
-          Uma tarefa de higienização será criada automaticamente na coluna Pendente do Dashboard.
+          Uma tarefa de higienização será criada automaticamente na coluna Pendente do Painel.
         </p>
 
         <template v-if="form.status === 'ocupado'">
           <label class="campo">Paciente
-            <ejs-textbox v-model="form.paciente_nome" />
-            <span v-if="erros.paciente_nome" class="campo-erro">{{ erros.paciente_nome }}</span>
+            <ejs-dropdownlist
+              v-model="form.paciente_id"
+              :dataSource="pacientes"
+              :fields="{ text: 'Nome', value: 'Id' }"
+              :allowFiltering="true"
+              filterType="Contains"
+              placeholder="Selecione o paciente"
+            />
+            <span v-if="erros.paciente_id" class="campo-erro">{{ erros.paciente_id }}</span>
+          </label>
+          <label class="campo">Médico responsável
+            <ejs-dropdownlist
+              v-model="form.medico_id"
+              :dataSource="medicos"
+              :fields="{ text: 'Nome', value: 'Id' }"
+              :showClearButton="true"
+              placeholder="Selecione o médico"
+            />
+            <span v-if="erros.medico_id" class="campo-erro">{{ erros.medico_id }}</span>
           </label>
           <label class="campo">Entrada
             <ejs-datetimepicker v-model="form.entrada_em" format="dd/MM/yyyy HH:mm" />
@@ -212,7 +329,28 @@ async function salvar() {
 .erro { color: var(--kordis-danger-text); }
 .vazio { color: var(--kordis-text-secondary); }
 
-/* Filtros */
+/* Busca + filtros */
+.barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+.busca {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 320px;
+  max-width: 520px;
+  padding: 0 12px;
+  background: #fff;
+  border: 1px solid var(--kordis-border);
+  border-radius: 999px;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+}
+.busca:focus-within { border-color: var(--kordis-navy-800); box-shadow: 0 0 0 3px rgb(30 58 138 / 15%); }
+.busca-icone { color: var(--kordis-text-secondary); font-size: 20px; }
+.busca-input { flex: 1; min-width: 0; padding: 9px 0; font: inherit; font-size: 13px; color: var(--kordis-text-primary); background: none; border: 0; outline: none; }
+.busca-input::-webkit-search-cancel-button { display: none; }
+.busca-limpar { display: flex; padding: 2px; color: var(--kordis-text-secondary); background: none; border: 0; border-radius: 50%; cursor: pointer; }
+.busca-limpar:hover { background: var(--kordis-bg-sidebar); }
+.busca-limpar .material-icons { font-size: 18px; }
+
 .filtros { display: flex; flex-wrap: wrap; gap: 8px; }
 .filtro {
   display: inline-flex;
@@ -235,42 +373,93 @@ async function salvar() {
 .filtro-limpeza .bolinha { background: var(--kordis-task-progresso); }
 
 /* Grade de cards */
-.grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.grupo { margin-bottom: 28px; }
+.grupo-titulo { font-size: 0.95rem; font-weight: 700; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; color: var(--kordis-navy-900); }
+.grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
 
 .leito {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  min-height: 130px;
-  padding: 14px;
-  font: inherit;
-  text-align: left;
+  gap: 10px;
+  padding: 14px 14px 12px;
   color: var(--kordis-text-primary);
+  background: #fff;
   border: 1px solid var(--kordis-border);
   border-top: 5px solid var(--cor-leito);
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 8%), 0 6px 16px rgb(15 23 42 / 5%);
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+.leito:hover { box-shadow: 0 4px 12px rgb(20 36 91 / 15%); transform: translateY(-2px); }
+.leito-disponivel { --cor-leito: #10b981; --cor-leito-fundo: #d1fae5; --cor-leito-texto: #047857; }
+.leito-ocupado { --cor-leito: #3b82f6; --cor-leito-fundo: #dbeafe; --cor-leito-texto: #1d4ed8; }
+.leito-limpeza { --cor-leito: #f59e0b; --cor-leito-fundo: #fef3c7; --cor-leito-texto: #b45309; }
+
+.leito-cabecalho { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.leito-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.leito-codigo { font-size: 22px; line-height: 1.1; color: var(--kordis-navy-900); }
+.leito-local {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--kordis-text-secondary);
+  background: var(--kordis-bg-sidebar);
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leito-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--cor-leito-texto);
+  background: var(--cor-leito-fundo);
+  border-radius: 999px;
+}
+.leito-badge .material-icons { font-size: 14px; }
+
+.leito-corpo { display: flex; flex-direction: column; gap: 5px; min-height: 64px; }
+.leito-corpo p { display: flex; align-items: center; gap: 6px; margin: 0; }
+.leito-corpo .material-icons { font-size: 17px; color: var(--kordis-text-secondary); flex: none; }
+.leito-paciente { font-size: 14px; font-weight: 700; color: var(--kordis-navy-900); }
+.leito-paciente .material-icons { color: var(--cor-leito); }
+.leito-paciente--vazio { font-weight: 600; color: var(--kordis-text-secondary); }
+.leito-linha { font-size: 12.5px; color: var(--kordis-text-primary); }
+
+.leito-rodape {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--kordis-border);
+}
+.leito-tempo { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--kordis-text-secondary); }
+.leito-tempo .material-icons { font-size: 16px; }
+.leito-acao {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--kordis-navy-800);
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--cor-leito) 10%, var(--kordis-bg-page));
+  cursor: pointer;
 }
-.leito-disponivel { --cor-leito: var(--kordis-task-concluido); }
-.leito-ocupado { --cor-leito: var(--kordis-status-agendado-dot); }
-.leito-limpeza { --cor-leito: var(--kordis-task-progresso); }
-
-.leito.clicavel { cursor: pointer; transition: box-shadow 0.15s, transform 0.15s; }
-.leito.clicavel:hover, .leito.clicavel:focus-visible {
-  box-shadow: 0 4px 12px rgb(20 36 91 / 15%);
-  transform: translateY(-2px);
-  outline: none;
-}
-
-.leito-topo { display: flex; align-items: center; justify-content: space-between; }
-.leito-codigo { font-size: 17px; color: var(--kordis-navy-900); }
-.leito-icone { color: var(--cor-leito); font-size: 24px; }
-.leito-status { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--kordis-text-secondary); }
-
-.leito-dados { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 0; }
-.leito-dados div { display: flex; flex-direction: column; }
-.leito-dados dt { font-size: 11px; color: var(--kordis-text-secondary); }
-.leito-dados dd { margin: 0; font-size: 13px; }
+.leito-acao:hover { background: #dbeafe; }
+.leito-acao:focus-visible { outline: 2px solid var(--kordis-navy-800); outline-offset: 2px; }
+.leito-acao .material-icons { font-size: 16px; }
 
 /* Modal */
 .formulario { display: flex; flex-direction: column; gap: 12px; }

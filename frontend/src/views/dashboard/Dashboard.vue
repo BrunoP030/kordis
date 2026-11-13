@@ -5,21 +5,55 @@ import {
   ColumnsDirective as EColumns,
   ColumnDirective as EColumn,
 } from '@syncfusion/ej2-vue-kanban'
+import { L10n } from '@syncfusion/ej2-base'
 import { DialogComponent as EjsDialog } from '@syncfusion/ej2-vue-popups'
 import { DropDownListComponent as EjsDropdownlist } from '@syncfusion/ej2-vue-dropdowns'
 import { TextBoxComponent as EjsTextbox } from '@syncfusion/ej2-vue-inputs'
 import { ButtonComponent as EjsButton } from '@syncfusion/ej2-vue-buttons'
 import { useAuthStore } from '../../stores/auth'
 import { useNursingTaskPresenter } from '../../presenters/useNursingTaskPresenter'
+import opcoesService from '../../services/opcoesService'
 
 const auth = useAuthStore()
-const { tarefas, carregando, erro, moverTarefa, criarTarefa } = useNursingTaskPresenter()
+const { tarefas, carregando, erro, moverTarefa, criarTarefa, editarTarefa } = useNursingTaskPresenter()
 
-// Só quem tem a permissão (enfermeiros; o backend valida de novo) cria tarefas.
-const podeCriar = computed(() => auth.tem('tarefas.criar'))
+// Só quem tem a permissão (enfermeiros e administrador; o backend valida de novo) cria e edita atividades.
+const podeEditar = computed(() => auth.tem('tarefas.criar'))
 
 const kanban = ref(null)
 const cardSettings = { headerField: 'Id', template: 'cardTemplate' }
+const STATUS_TAREFA = [
+  { valor: 'a_fazer', texto: 'Pendente' },
+  { valor: 'em_andamento', texto: 'Em andamento' },
+  { valor: 'concluido', texto: 'Concluído' },
+]
+// Badge de status no card (a cor da borda lateral vem do backend, por coluna).
+const BADGE_STATUS = {
+  a_fazer: 'Pendente',
+  em_andamento: 'Em Andamento',
+  concluido: 'Concluído / OK',
+}
+const ROTULO_PRIORIDADE = { critica: 'Crítica', alta: 'Alta', media: 'Média', baixa: 'Baixa' }
+
+L10n.load({
+  'pt-BR': {
+    kanban: {
+      items: 'itens',
+      min: 'Mín.',
+      max: 'Máx.',
+      cardsSelected: 'Cartões selecionados',
+      save: 'Salvar',
+      delete: 'Excluir',
+      cancel: 'Cancelar',
+      yes: 'Sim',
+      no: 'Não',
+      close: 'Fechar',
+      noCard: 'Nenhum cartão para exibir',
+      unassigned: 'Não atribuído',
+      cards: 'Cartões',
+    },
+  },
+})
 
 // Chamado ao soltar o card. Se o servidor recusar, devolve o card à coluna original.
 async function aoSoltar(args) {
@@ -36,51 +70,87 @@ async function aoSoltar(args) {
   }
 }
 
-// ---------- Modal "Nova Tarefa" ----------
-const PRIORIDADES = [
-  { valor: 'urgente', texto: 'Urgente' },
-  { valor: 'normal', texto: 'Normal' },
-  { valor: 'baixa', texto: 'Baixa' },
-]
-const CATEGORIAS = ['Geral', 'Assistência', 'Higienização', 'Administrativa']
+// A edição é feita no nosso modal; o diálogo padrão do Syncfusion (duplo clique) fica desligado.
+const aoDuploClique = (args) => { args.cancel = true }
+const aoClicarCard = (args) => {
+  if (podeEditar.value && args.data) abrirModal(args.data)
+}
+
+// ---------- Modal "Nova Atividade" / "Editar Atividade" ----------
+// Prioridades, categorias, leitos e pacientes vêm dos cadastros do banco.
+const opcoes = reactive({ Prioridades: [], Categorias: [], Leitos: [], Pacientes: [] })
+const idPorNome = (lista, nome) => lista.find((o) => o.Nome === nome)?.Id ?? lista[0]?.Id ?? null
+
+async function carregarOpcoes() {
+  try {
+    const [cadastros, pacientes] = await Promise.all([opcoesService.cadastros(), opcoesService.pacientes()])
+    Object.assign(opcoes, cadastros, { Pacientes: pacientes })
+  } catch {
+    erros.geral = 'Não foi possível carregar as opções do formulário.'
+  }
+}
 
 const dialogo = ref(null)
 const enviando = ref(false)
+const editandoId = ref(null)
 const erros = reactive({})
 const form = reactive({})
 
-const novoForm = () => ({
-  titulo: '',
-  descricao: '',
-  prioridade: 'normal',
-  categoria: 'Geral',
-  leito: '',
-  paciente_nome: '',
-})
+const limparErros = () => Object.keys(erros).forEach((k) => delete erros[k])
 
-function abrirModal() {
-  Object.keys(erros).forEach((k) => delete erros[k])
-  Object.assign(form, novoForm())
+function formDe(card) {
+  if (!card) {
+    return {
+      titulo: '',
+      descricao: '',
+      status: 'a_fazer',
+      prioridade_id: idPorNome(opcoes.Prioridades, 'Média'),
+      categoria_id: idPorNome(opcoes.Categorias, 'Geral'),
+      leito_id: null,
+      paciente_id: null,
+    }
+  }
+  return {
+    titulo: card.Titulo ?? '',
+    descricao: card.Descricao ?? '',
+    status: card.Status,
+    prioridade_id: card.PrioridadeId,
+    categoria_id: card.CategoriaId,
+    leito_id: card.LeitoId ?? null,
+    paciente_id: card.PacienteId ?? null,
+  }
+}
+
+// card = null cria; com card, edita.
+async function abrirModal(card = null) {
+  limparErros()
+  editandoId.value = card?.Id ?? null
+  Object.assign(form, formDe(card))
   dialogo.value?.show()
+  // As listas podem chegar depois do modal aberto: o formulário só é recomposto se ainda estiver novo.
+  await carregarOpcoes()
+  Object.assign(form, formDe(card))
 }
 
 async function salvar() {
-  Object.keys(erros).forEach((k) => delete erros[k])
+  limparErros()
   if (!form.titulo.trim()) {
-    erros.titulo = 'Informe o título da tarefa.'
+    erros.titulo = 'Informe o título da atividade.'
     return
   }
 
   enviando.value = true
   const texto = (v) => v.trim() || null
-  const resultado = await criarTarefa({
+  const dados = {
     titulo: form.titulo.trim(),
     descricao: texto(form.descricao),
-    prioridade: form.prioridade,
-    categoria: form.categoria,
-    leito: texto(form.leito),
-    paciente_nome: texto(form.paciente_nome),
-  })
+    status: form.status,
+    prioridade_id: form.prioridade_id,
+    categoria_id: form.categoria_id,
+    leito_id: form.leito_id || null,
+    paciente_id: form.paciente_id || null,
+  }
+  const resultado = editandoId.value ? await editarTarefa(editandoId.value, dados) : await criarTarefa(dados)
   enviando.value = false
 
   if (resultado.ok) {
@@ -95,8 +165,8 @@ async function salvar() {
   <section class="dashboard">
     <header class="cabecalho">
       <h1 class="titulo">Fluxo de Atividades da Enfermagem</h1>
-      <ejs-button v-if="podeCriar" is-primary title="Criar uma nova tarefa" @click="abrirModal">
-        <span class="material-icons">add</span> Nova Tarefa
+      <ejs-button v-if="podeEditar" is-primary title="Criar uma nova atividade" @click="abrirModal()">
+        <span class="material-icons">add</span> Nova Atividade
       </ejs-button>
     </header>
 
@@ -108,8 +178,11 @@ async function salvar() {
       keyField="Status"
       :dataSource="tarefas"
       :cardSettings="cardSettings"
+      locale="pt-BR"
       :allowDragAndDrop="true"
       @dragStop="aoSoltar"
+      @cardClick="aoClicarCard"
+      @cardDoubleClick="aoDuploClique"
     >
       <e-columns>
         <!-- headerText é só o rótulo; o keyField continua "a_fazer" para casar com o banco. -->
@@ -119,26 +192,55 @@ async function salvar() {
       </e-columns>
 
       <template v-slot:cardTemplate="{ data }">
-        <div
+        <article
           class="tarefa"
+          :class="[`tarefa--${data.Status}`, { 'tarefa--editavel': podeEditar }]"
           :style="{ borderLeftColor: data.CorBorda }"
           :title="`${data.Titulo} — ${data.Subtitulo}`"
         >
-          <div class="tarefa-texto">
-            <strong class="tarefa-titulo" :style="{ color: data.CorBorda }">{{ data.Titulo }}</strong>
-            <span class="tarefa-subtitulo">{{ data.Subtitulo }}</span>
+          <header class="tarefa-topo">
+            <span class="badge-status" :class="`badge-status--${data.Status}`">{{ BADGE_STATUS[data.Status] }}</span>
+            <span class="tag-prioridade" :class="`tag-prioridade--${data.PrioridadeNivel}`">
+              {{ ROTULO_PRIORIDADE[data.PrioridadeNivel] ?? data.Prioridade }}
+            </span>
+            <button
+              v-if="podeEditar"
+              type="button"
+              class="tarefa-editar"
+              title="Editar atividade"
+              aria-label="Editar atividade"
+              @click.stop="abrirModal(data)"
+            >
+              <span class="material-icons" aria-hidden="true">edit</span>
+            </button>
+          </header>
+
+          <strong class="tarefa-titulo">{{ data.Titulo }}</strong>
+          <span v-if="data.Subtitulo" class="tarefa-subtitulo">{{ data.Subtitulo }}</span>
+
+          <div v-if="data.Leito || (data.Categoria && data.Categoria !== 'Geral')" class="tarefa-vinculos">
+            <span v-if="data.Leito" class="vinculo" :title="[data.Andar, data.Setor].filter(Boolean).join(' › ')">
+              <span class="material-icons" aria-hidden="true">king_bed</span>
+              {{ data.Leito }}<template v-if="data.Setor"> · {{ data.Setor }}</template>
+            </span>
             <span v-if="data.Categoria && data.Categoria !== 'Geral'" class="tarefa-categoria">{{ data.Categoria }}</span>
           </div>
-          <span v-if="data.Concluido === true" class="tarefa-ok" title="Atividade concluída">OK</span>
-        </div>
+
+          <footer class="tarefa-rodape">
+            <span class="rodape-item"><span class="material-icons" aria-hidden="true">schedule</span>{{ data.Horario ?? '—' }}</span>
+            <span class="rodape-item" :title="data.Responsavel ? 'Responsável' : 'Sem responsável'">
+              <span class="material-icons" aria-hidden="true">person</span>{{ data.Responsavel ?? 'Sem responsável' }}
+            </span>
+          </footer>
+        </article>
       </template>
     </ejs-kanban>
 
     <ejs-dialog
-      v-if="podeCriar"
+      v-if="podeEditar"
       ref="dialogo"
-      header="Nova Tarefa"
-      width="460px"
+      :header="editandoId ? 'Editar Atividade' : 'Nova Atividade'"
+      width="480px"
       :visible="false"
       :isModal="true"
       :showCloseIcon="true"
@@ -154,31 +256,55 @@ async function salvar() {
 
         <label class="campo">Descrição
           <ejs-textbox v-model="form.descricao" :multiline="true" />
+          <span v-if="erros.descricao" class="campo-erro">{{ erros.descricao }}</span>
         </label>
 
         <div class="linha">
           <label class="campo">Prioridade
-            <ejs-dropdownlist v-model="form.prioridade" :dataSource="PRIORIDADES" :fields="{ text: 'texto', value: 'valor' }" />
-            <span v-if="erros.prioridade" class="campo-erro">{{ erros.prioridade }}</span>
+            <ejs-dropdownlist v-model="form.prioridade_id" :dataSource="opcoes.Prioridades" :fields="{ text: 'Nome', value: 'Id' }" />
+            <span v-if="erros.prioridade_id" class="campo-erro">{{ erros.prioridade_id }}</span>
           </label>
-          <label class="campo">Categoria
-            <ejs-dropdownlist v-model="form.categoria" :dataSource="CATEGORIAS" />
-            <span v-if="erros.categoria" class="campo-erro">{{ erros.categoria }}</span>
+          <label class="campo">Status
+            <ejs-dropdownlist v-model="form.status" :dataSource="STATUS_TAREFA" :fields="{ text: 'texto', value: 'valor' }" />
+            <span v-if="erros.status" class="campo-erro">{{ erros.status }}</span>
           </label>
         </div>
 
         <div class="linha">
-          <label class="campo">Leito
-            <ejs-textbox v-model="form.leito" placeholder="Ex.: Leito 203" />
+          <label class="campo">Categoria
+            <ejs-dropdownlist v-model="form.categoria_id" :dataSource="opcoes.Categorias" :fields="{ text: 'Nome', value: 'Id' }" />
+            <span v-if="erros.categoria_id" class="campo-erro">{{ erros.categoria_id }}</span>
           </label>
-          <label class="campo">Paciente
-            <ejs-textbox v-model="form.paciente_nome" />
+          <label class="campo">Leito
+            <ejs-dropdownlist
+              v-model="form.leito_id"
+              :dataSource="opcoes.Leitos"
+              :fields="{ text: 'Nome', value: 'Id' }"
+              :showClearButton="true"
+              placeholder="Nenhum"
+            />
+            <span v-if="erros.leito_id" class="campo-erro">{{ erros.leito_id }}</span>
           </label>
         </div>
 
+        <label class="campo">Paciente
+          <ejs-dropdownlist
+            v-model="form.paciente_id"
+            :dataSource="opcoes.Pacientes"
+            :fields="{ text: 'Nome', value: 'Id' }"
+            :allowFiltering="true"
+            filterType="Contains"
+            :showClearButton="true"
+            placeholder="Nenhum"
+          />
+          <span v-if="erros.paciente_id" class="campo-erro">{{ erros.paciente_id }}</span>
+        </label>
+
         <div class="acoes">
           <ejs-button type="button" @click="dialogo?.hide()">Cancelar</ejs-button>
-          <ejs-button type="submit" is-primary :disabled="enviando">{{ enviando ? 'Salvando...' : 'Criar tarefa' }}</ejs-button>
+          <ejs-button type="submit" is-primary :disabled="enviando">
+            {{ enviando ? 'Salvando...' : editandoId ? 'Salvar alterações' : 'Criar atividade' }}
+          </ejs-button>
         </div>
       </form>
     </ejs-dialog>
@@ -210,36 +336,84 @@ async function salvar() {
   color: var(--kordis-text-secondary);
 }
 
+/* ---------- Card ---------- */
 .tarefa {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px;
-  background: var(--kordis-bg-page);
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 12px 10px;
+  /* Tipografia própria: o tema Syncfusion v35 aumentou a fonte padrão do card (15px/24px). */
+  font-size: 12px;
+  line-height: 1.35;
+  background: #fff;
   border: 1px solid var(--kordis-border);
-  border-left: 4px solid var(--kordis-navy-800);
-  border-radius: 6px;
+  border-left: 5px solid #2563eb; /* cor real vem do backend (por coluna) */
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 4px 10px rgba(15, 23, 42, 0.05);
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+.tarefa--editavel { cursor: pointer; }
+.tarefa--editavel:hover {
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12), 0 8px 18px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
 }
 
-.tarefa-texto {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.tarefa-topo { display: flex; align-items: center; gap: 6px; }
+.tarefa-topo .badge-status { margin-right: auto; }
+
+.badge-status,
+.tag-prioridade {
+  padding: 1px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.6;
+  border-radius: 999px;
+  white-space: nowrap;
 }
+.badge-status--a_fazer { color: #1d4ed8; background: #dbeafe; }
+.badge-status--em_andamento { color: #b45309; background: #fef3c7; }
+.badge-status--concluido { color: #047857; background: #d1fae5; }
+
+.tag-prioridade--critica { color: #b91c1c; background: #fee2e2; }
+.tag-prioridade--alta { color: #c2410c; background: #ffedd5; }
+.tag-prioridade--media { color: #0369a1; background: #e0f2fe; }
+.tag-prioridade--baixa { color: #475569; background: #e2e8f0; }
+
+.tarefa-editar {
+  display: flex;
+  padding: 2px;
+  color: var(--kordis-text-secondary);
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tarefa-editar:hover { color: var(--kordis-navy-800); background: var(--kordis-bg-sidebar); }
+.tarefa-editar .material-icons { font-size: 16px; }
 
 .tarefa-titulo {
+  font-size: 13.5px;
   font-weight: 700;
+  color: var(--kordis-navy-900);
 }
 
 .tarefa-subtitulo {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--kordis-text-secondary);
 }
 
+.tarefa-vinculos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vinculo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--kordis-text-primary);
+}
+.vinculo .material-icons { font-size: 14px; color: var(--kordis-teal-500); }
+
 .tarefa-categoria {
-  align-self: flex-start;
-  margin-top: 4px;
   padding: 1px 8px;
   font-size: 11px;
   font-weight: 600;
@@ -249,15 +423,22 @@ async function salvar() {
   border-radius: 999px;
 }
 
-.tarefa-ok {
-  padding: 2px 10px;
-  font-size: 12px;
-  font-weight: 700;
-  border-radius: 999px;
-  color: var(--kordis-text-on-navy);
-  background: var(--kordis-task-concluido);
+.tarefa-rodape {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--kordis-border);
+  font-size: 11px;
+  color: var(--kordis-text-secondary);
 }
+.rodape-item { display: inline-flex; align-items: center; gap: 3px; min-width: 0; }
+.rodape-item:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rodape-item .material-icons { font-size: 14px; }
 
+/* ---------- Modal ---------- */
 .formulario {
   display: flex;
   flex-direction: column;

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, nextTick, provide } from 'vue'
+import { ref, reactive, computed, provide } from 'vue'
 import {
   ScheduleComponent as EjsSchedule,
   ViewsDirective as EViews,
@@ -9,12 +9,17 @@ import {
   Day,
 } from '@syncfusion/ej2-vue-schedule'
 import { DialogComponent as EjsDialog } from '@syncfusion/ej2-vue-popups'
-import { DropDownListComponent as EjsDropdownlist } from '@syncfusion/ej2-vue-dropdowns'
+import {
+  ComboBoxComponent as EjsCombobox,
+  DropDownListComponent as EjsDropdownlist,
+  MultiSelectComponent as EjsMultiselect,
+} from '@syncfusion/ej2-vue-dropdowns'
 import { TextBoxComponent as EjsTextbox } from '@syncfusion/ej2-vue-inputs'
 import { DatePickerComponent as EjsDatepicker, TimePickerComponent as EjsTimepicker } from '@syncfusion/ej2-vue-calendars'
 import { ButtonComponent as EjsButton } from '@syncfusion/ej2-vue-buttons'
 import { useAuthStore } from '../../stores/auth'
 import { useSurgicalBoardPresenter } from '../../presenters/useSurgicalBoardPresenter'
+import opcoesService from '../../services/opcoesService'
 
 provide('schedule', [Day])
 
@@ -57,11 +62,73 @@ const ANESTESIAS = [
   { valor: 'bloqueio', texto: 'Bloqueio regional' },
   { valor: 'local', texto: 'Local' },
 ]
+const PROCEDIMENTOS = [
+  'Apendicectomia',
+  'Artroplastia de joelho',
+  'Cesariana',
+  'Colecistectomia videolaparoscópica',
+  'Herniorrafia',
+  'Histerectomia',
+  'Mamoplastia',
+  'Osteossíntese',
+]
+const PACIENTES = ['M.S.', 'J.F.', 'A.R.', 'Prontuário 1024', 'Prontuário 1087']
+const CIRURGIOES = ['Dra. Helena', 'Dr. Rafael Costa', 'Dra. Camila Nogueira', 'Dr. André Lima']
+const ANESTESISTAS = ['Dr. Marcelo Tavares', 'Dra. Paula Mendes', 'Dr. Eduardo Ribeiro']
+const EQUIPE_APOIO = [
+  'Bruno Pires - Enfermagem',
+  'Carla Souza - Instrumentação cirúrgica',
+  'Diego Martins - Técnico de enfermagem',
+  'Fernanda Alves - Enfermagem',
+  'João Lima - Técnico de radiologia',
+  'Mariana Costa - Auxiliar de enfermagem',
+]
+const EQUIPAMENTOS = [
+  'Intensificador de imagem',
+  'Prótese ortopédica',
+  'Tela cirúrgica',
+  'Torre de vídeo',
+]
+const equipeApoioOpcoes = computed(() => [
+  ...EQUIPE_APOIO,
+  ...(form.equipe_apoio ?? []).filter((pessoa) => !EQUIPE_APOIO.includes(pessoa)),
+])
 const rotulo = (lista, valor) => lista.find((i) => i.valor === valor)?.texto ?? '—'
 const camposLista = { text: 'texto', value: 'valor' }
 
+// Cartões de resumo do topo (campo = chave em `resumo`).
+const KPIS = [
+  { chave: 'total', campo: 'total', rotulo: 'Cirurgias no dia', icone: 'event_note' },
+  { chave: 'andamento', campo: 'em_andamento', rotulo: 'Em andamento', icone: 'play_circle' },
+  { chave: 'agendado', campo: 'agendado', rotulo: 'Agendadas', icone: 'schedule' },
+  { chave: 'atrasado', campo: 'atrasado', rotulo: 'Atrasadas', icone: 'warning' },
+  { chave: 'limpeza', campo: 'limpeza', rotulo: 'Em limpeza', icone: 'cleaning_services' },
+  { chave: 'urgente', campo: 'urgentes', rotulo: 'Urgência / emergência', icone: 'emergency' },
+  { chave: 'ocupacao', campo: 'ocupacao', rotulo: 'Ocupação das salas', icone: 'donut_small', sufixo: '%', barra: true },
+]
+
+// Cirurgias do dia por sala (cabeçalho das colunas da agenda).
+const totalDaSala = (id) => cirurgias.value.filter((c) => c.RoomId === id).length
+
+// ---------- Detalhes: equipe e equipamentos em "chips" ----------
+// "Maria - Enfermagem, João - Radiologia" → [{ nome, funcao }]
+const listaDe = (texto) => String(texto ?? '').split(/,|\n/).map((t) => t.trim()).filter(Boolean)
+const equipeDetalhe = computed(() =>
+  listaDe(detalhe.value?.EquipeApoio).map((item) => {
+    const [nome, ...resto] = item.split(' - ')
+    return { nome, funcao: resto.join(' - ') }
+  })
+)
+const equipamentosDetalhe = computed(() => listaDe(detalhe.value?.Equipamentos))
+const duracaoPrevista = computed(() => {
+  const d = detalhe.value
+  if (!d) return ''
+  const min = Math.round((new Date(d.EndTime) - new Date(d.StartTime)) / 60000)
+  return Number.isFinite(min) && min > 0 ? duracao(min) : ''
+})
+const ICONE_STATUS = { agendado: 'schedule', em_andamento: 'play_circle', atrasado: 'warning', limpeza: 'cleaning_services', concluido: 'check_circle', cancelado: 'cancel' }
+
 // ---------- Agenda ----------
-const agenda = ref(null)
 const dataSelecionada = computed(() => new Date(`${data.value}T00:00:00`))
 const dataFormatada = computed(() =>
   dataSelecionada.value.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })
@@ -79,14 +146,22 @@ const eventSettings = computed(() => ({
   },
 }))
 
-const hora = (iso) => (iso ? iso.slice(11, 16) : '—')
-
-function aoCriarAgenda() {
-  nextTick(() => agenda.value?.scrollTo?.('07:00'))
+const hora = (valor) => {
+  if (!valor) return '—'
+  if (valor instanceof Date) {
+    return `${String(valor.getHours()).padStart(2, '0')}:${String(valor.getMinutes()).padStart(2, '0')}`
+  }
+  return String(valor).slice(11, 16)
 }
 
-function aoRenderizarEvento(args) {
-  args.element.classList.add(`status-${args.data.Status}`, `tipo-${args.data.Tipo}`)
+// 45 → "45 min" · 130 → "2h10" · 9921 → "6d 21h"
+function duracao(min) {
+  if (min < 60) return `${min} min`
+  const d = Math.floor(min / 1440)
+  const h = Math.floor((min % 1440) / 60)
+  const m = min % 60
+  if (d) return h ? `${d}d ${h}h` : `${d}d`
+  return m ? `${h}h${String(m).padStart(2, '0')}` : `${h}h`
 }
 
 function aoAbrirPopup(args) {
@@ -130,7 +205,7 @@ function novoForm() {
     porte: null,
     anestesia: null,
     anestesista: '',
-    equipe_apoio: '',
+    equipe_apoio: [],
     equipamentos: '',
     reserva_uti: false,
     reserva_sangue: false,
@@ -156,7 +231,9 @@ function abrirFormulario(cirurgia = null, sugestao = {}) {
       porte: cirurgia.Porte,
       anestesia: cirurgia.Anestesia,
       anestesista: cirurgia.Anestesista ?? '',
-      equipe_apoio: cirurgia.EquipeApoio ?? '',
+      equipe_apoio: cirurgia.EquipeApoio
+        ? cirurgia.EquipeApoio.split(',').map((pessoa) => pessoa.trim()).filter(Boolean)
+        : [],
       equipamentos: cirurgia.Equipamentos ?? '',
       reserva_uti: cirurgia.ReservaUti,
       reserva_sangue: cirurgia.ReservaSangue,
@@ -208,7 +285,7 @@ async function salvar() {
     porte: form.porte,
     anestesia: form.anestesia,
     anestesista: texto(form.anestesista),
-    equipe_apoio: texto(form.equipe_apoio),
+    equipe_apoio: form.equipe_apoio.length ? form.equipe_apoio.join(', ') : null,
     equipamentos: texto(form.equipamentos),
     reserva_uti: form.reserva_uti,
     reserva_sangue: form.reserva_sangue,
@@ -274,13 +351,19 @@ async function confirmarCancelamento() {
 
 // ---------- Cadastro de salas ----------
 const dlgSalas = ref(null)
-const formSala = reactive({ nome: '', especialidade: '' })
+const formSala = reactive({ nome: '', especialidade_id: null })
 const errosSala = reactive({})
+const especialidades = ref([])
 
-function abrirSalas() {
+async function abrirSalas() {
   limpar(errosSala)
-  Object.assign(formSala, { nome: '', especialidade: '' })
+  Object.assign(formSala, { nome: '', especialidade_id: null })
   dlgSalas.value?.show()
+  try {
+    especialidades.value = (await opcoesService.cadastros()).Especialidades
+  } catch {
+    errosSala.geral = 'Não foi possível carregar as especialidades.'
+  }
 }
 
 async function adicionarSala() {
@@ -289,8 +372,9 @@ async function adicionarSala() {
     errosSala.nome = 'Informe o nome da sala.'
     return
   }
-  const r = await criarSala({ nome: formSala.nome.trim(), especialidade: formSala.especialidade.trim() || null, ativa: true })
-  if (r.ok) Object.assign(formSala, { nome: '', especialidade: '' })
+  // status: 1 = Sim (sala ativa)
+  const r = await criarSala({ nome: formSala.nome.trim(), especialidade_id: formSala.especialidade_id || null, status: 1 })
+  if (r.ok) Object.assign(formSala, { nome: '', especialidade_id: null })
   else Object.assign(errosSala, r.erros)
 }
 
@@ -327,16 +411,13 @@ async function trocarSala(sala) {
 
     <!-- Resumo do dia -->
     <div class="kpis">
-      <article class="kpi"><span class="kpi-valor">{{ resumo.total }}</span><span class="kpi-rotulo">Cirurgias no dia</span></article>
-      <article class="kpi kpi-andamento"><span class="kpi-valor">{{ resumo.em_andamento }}</span><span class="kpi-rotulo">Em andamento</span></article>
-      <article class="kpi kpi-agendado"><span class="kpi-valor">{{ resumo.agendado }}</span><span class="kpi-rotulo">Agendadas</span></article>
-      <article class="kpi kpi-atrasado"><span class="kpi-valor">{{ resumo.atrasado }}</span><span class="kpi-rotulo">Atrasadas</span></article>
-      <article class="kpi"><span class="kpi-valor">{{ resumo.limpeza }}</span><span class="kpi-rotulo">Em limpeza</span></article>
-      <article class="kpi kpi-urgente"><span class="kpi-valor">{{ resumo.urgentes }}</span><span class="kpi-rotulo">Urgência / emergência</span></article>
-      <article class="kpi">
-        <span class="kpi-valor">{{ resumo.ocupacao }}%</span>
-        <span class="kpi-rotulo">Ocupação das salas</span>
-        <span class="barra" aria-hidden="true"><span class="barra-preenchida" :style="{ width: `${resumo.ocupacao}%` }"></span></span>
+      <article v-for="k in KPIS" :key="k.chave" class="kpi" :class="`kpi-${k.chave}`">
+        <span class="kpi-icone material-icons" aria-hidden="true">{{ k.icone }}</span>
+        <div class="kpi-texto">
+          <span class="kpi-valor">{{ resumo[k.campo] }}{{ k.sufixo ?? '' }}</span>
+          <span class="kpi-rotulo">{{ k.rotulo }}</span>
+          <span v-if="k.barra" class="barra" aria-hidden="true"><span class="barra-preenchida" :style="{ width: `${resumo.ocupacao}%` }"></span></span>
+        </div>
       </article>
     </div>
 
@@ -346,6 +427,7 @@ async function trocarSala(sala) {
         <ejs-button title="Dia anterior" aria-label="Dia anterior" @click="mudarDia(-1)"><span class="material-icons">chevron_left</span></ejs-button>
         <ejs-datepicker
           class="seletor-data"
+          width="185px"
           :value="dataSelecionada"
           format="dd/MM/yyyy"
           :showClearButton="false"
@@ -381,20 +463,19 @@ async function trocarSala(sala) {
       </p>
 
       <ejs-schedule
-        ref="agenda"
         class="agenda"
         height="620px"
         currentView="Day"
         :selectedDate="dataSelecionada"
         :showHeaderBar="false"
+        timeFormat="HH:mm"
         :readonly="true"
-        startHour="00:00"
+        startHour="07:00"
         endHour="24:00"
+        :workHours="{ highlight: true, start: '07:00', end: '19:00' }"
         :timeScale="{ enable: true, interval: 60, slotCount: 2 }"
         :group="{ resources: ['Salas'] }"
         :eventSettings="eventSettings"
-        :created="aoCriarAgenda"
-        :eventRendered="aoRenderizarEvento"
         :eventClick="aoClicarEvento"
         :cellClick="aoClicarCelula"
         :popupOpen="aoAbrirPopup"
@@ -404,16 +485,31 @@ async function trocarSala(sala) {
           <e-resource field="RoomId" title="Sala" name="Salas" :dataSource="salas" textField="Nome" idField="Id" />
         </e-resources>
 
+        <template v-slot:resourceHeaderTemplate="{ data: sala }">
+          <div class="sala-cabecalho">
+            <span class="material-icons sala-cabecalho-icone" aria-hidden="true">meeting_room</span>
+            <strong class="sala-cabecalho-nome">{{ sala.resourceData?.Nome ?? sala.Nome }}</strong>
+            <span class="sala-cabecalho-total">{{ totalDaSala(sala.resourceData?.Id ?? sala.Id) }} cirurgia(s)</span>
+          </div>
+        </template>
+
         <template v-slot:eventTemplate="{ data: c }">
-          <div class="reserva" :title="`${c.Subject} — ${c.Cirurgiao} (${ROTULO_STATUS[c.Status]})`">
+          <div
+            class="reserva"
+            :class="[`status-${c.Status}`, `tipo-${c.Tipo}`]"
+            :title="`${c.Subject} — ${c.Cirurgiao} (${ROTULO_STATUS[c.Status]})`"
+          >
             <div class="reserva-topo">
-              <span class="reserva-hora">{{ hora(c.StartTime) }}–{{ hora(c.EndTime) }}</span>
+              <span class="reserva-hora">{{ hora(c.StartTime) }}–{{ hora(c.FimPrevisto) }}</span>
+              <span class="reserva-status">{{ ROTULO_STATUS[c.Status] }}</span>
+              <span v-if="c.Excedente > 0" class="reserva-excedente" title="Tempo além do fim previsto">+{{ duracao(c.Excedente) }}</span>
               <span v-if="c.Tipo !== 'eletiva'" class="selo" :class="`selo-${c.Tipo}`">{{ ROTULO_TIPO[c.Tipo] }}</span>
               <span v-if="c.ReservaUti" class="material-icons reserva-icone" title="Leito de UTI reservado">local_hospital</span>
               <span v-if="c.ReservaSangue" class="material-icons reserva-icone" title="Hemoderivados reservados">bloodtype</span>
             </div>
             <strong class="reserva-procedimento">{{ c.Subject }}</strong>
-            <span class="reserva-cirurgiao">{{ c.Cirurgiao }} · {{ c.Paciente }}</span>
+            <span class="reserva-linha"><span class="material-icons" aria-hidden="true">badge</span>{{ c.Cirurgiao }}</span>
+            <span class="reserva-linha"><span class="material-icons" aria-hidden="true">person</span>{{ c.Paciente }}</span>
           </div>
         </template>
       </ejs-schedule>
@@ -451,12 +547,22 @@ async function trocarSala(sala) {
         <fieldset class="grupo">
           <legend>Procedimento</legend>
           <label class="campo">Procedimento *
-            <ejs-textbox v-model="form.procedimento" placeholder="Ex.: Colecistectomia videolaparoscópica" />
+            <ejs-combobox
+              v-model="form.procedimento"
+              :dataSource="PROCEDIMENTOS"
+              :allowFiltering="true"
+              placeholder="Selecione ou digite o procedimento"
+            />
             <span v-if="erros.procedimento" class="campo-erro">{{ erros.procedimento }}</span>
           </label>
           <div class="linha">
             <label class="campo">Paciente (iniciais ou nº do prontuário) *
-              <ejs-textbox v-model="form.paciente" placeholder="Ex.: M.S." />
+              <ejs-combobox
+                v-model="form.paciente"
+                :dataSource="PACIENTES"
+                :allowFiltering="true"
+                placeholder="Selecione ou digite as iniciais ou nº do prontuário"
+              />
               <span class="campo-ajuda">LGPD: nunca informe o nome completo.</span>
               <span v-if="erros.paciente" class="campo-erro">{{ erros.paciente }}</span>
             </label>
@@ -494,11 +600,21 @@ async function trocarSala(sala) {
           <legend>Equipe</legend>
           <div class="linha">
             <label class="campo">Cirurgião *
-              <ejs-textbox v-model="form.cirurgiao" placeholder="Ex.: Dra. Helena" />
+              <ejs-combobox
+                v-model="form.cirurgiao"
+                :dataSource="CIRURGIOES"
+                :allowFiltering="true"
+                placeholder="Selecione ou digite o nome"
+              />
               <span v-if="erros.cirurgiao" class="campo-erro">{{ erros.cirurgiao }}</span>
             </label>
             <label class="campo">Anestesista
-              <ejs-textbox v-model="form.anestesista" />
+              <ejs-combobox
+                v-model="form.anestesista"
+                :dataSource="ANESTESISTAS"
+                :allowFiltering="true"
+                placeholder="Selecione ou digite o nome"
+              />
             </label>
           </div>
           <div class="linha">
@@ -506,7 +622,15 @@ async function trocarSala(sala) {
               <ejs-dropdownlist v-model="form.anestesia" :dataSource="ANESTESIAS" :fields="camposLista" placeholder="Selecione" :showClearButton="true" />
             </label>
             <label class="campo">Equipe de apoio
-              <ejs-textbox v-model="form.equipe_apoio" placeholder="Auxiliares, instrumentador, enfermagem" />
+              <ejs-multiselect
+                v-model="form.equipe_apoio"
+                :dataSource="equipeApoioOpcoes"
+                mode="Box"
+                :allowFiltering="true"
+                :closePopupOnSelect="false"
+                :showDropDownIcon="true"
+                placeholder="Selecione uma ou mais pessoas"
+              />
             </label>
           </div>
         </fieldset>
@@ -514,7 +638,12 @@ async function trocarSala(sala) {
         <fieldset class="grupo">
           <legend>Preparo e recursos</legend>
           <label class="campo">Materiais e equipamentos especiais (OPME)
-            <ejs-textbox v-model="form.equipamentos" :multiline="true" placeholder="Ex.: Torre de vídeo, intensificador de imagem, prótese..." />
+            <ejs-combobox
+              v-model="form.equipamentos"
+              :dataSource="EQUIPAMENTOS"
+              :allowFiltering="true"
+              placeholder="Selecione ou digite o material ou equipamento"
+            />
           </label>
           <div class="linha opcoes">
             <label class="opcao"><input v-model="form.reserva_uti" type="checkbox" /> Reservar leito de UTI no pós-operatório</label>
@@ -545,32 +674,65 @@ async function trocarSala(sala) {
       :closeOnEscape="true"
     >
       <div v-if="detalhe" class="detalhe">
-        <div class="detalhe-topo">
-          <h2 class="detalhe-titulo">{{ detalhe.Subject }}</h2>
-          <span class="status-selo" :class="`status-${detalhe.Status}`">{{ ROTULO_STATUS[detalhe.Status] }}</span>
-        </div>
+        <!-- Faixa de destaque, na cor do status -->
+        <section class="detalhe-hero" :class="`status-${detalhe.Status}`">
+          <div class="detalhe-topo">
+            <h2 class="detalhe-titulo">{{ detalhe.Subject }}</h2>
+            <span class="status-selo" :class="`status-${detalhe.Status}`">
+              <span class="material-icons" aria-hidden="true">{{ ICONE_STATUS[detalhe.Status] }}</span>{{ ROTULO_STATUS[detalhe.Status] }}
+            </span>
+          </div>
 
-        <div class="selos">
-          <span class="selo" :class="`selo-${detalhe.Tipo}`">{{ ROTULO_TIPO[detalhe.Tipo] }}</span>
-          <span v-if="detalhe.Porte" class="selo selo-neutro">{{ rotulo(PORTES, detalhe.Porte) }}</span>
-          <span v-if="detalhe.ReservaUti" class="selo selo-neutro">UTI reservada</span>
-          <span v-if="detalhe.ReservaSangue" class="selo selo-neutro">Hemoderivados reservados</span>
-        </div>
+          <div class="detalhe-horario">
+            <span class="material-icons" aria-hidden="true">schedule</span>
+            <strong>{{ hora(detalhe.StartTime) }} – {{ hora(detalhe.EndTime) }}</strong>
+            <span v-if="duracaoPrevista" class="detalhe-duracao">{{ duracaoPrevista }}</span>
+            <span class="detalhe-sala"><span class="material-icons" aria-hidden="true">meeting_room</span>{{ nomeSala(detalhe.RoomId) }}</span>
+          </div>
+
+          <div class="selos">
+            <span class="selo" :class="`selo-${detalhe.Tipo}`">{{ ROTULO_TIPO[detalhe.Tipo] }}</span>
+            <span v-if="detalhe.Porte" class="selo selo-neutro">{{ rotulo(PORTES, detalhe.Porte) }}</span>
+            <span v-if="detalhe.ReservaUti" class="selo selo-neutro">UTI reservada</span>
+            <span v-if="detalhe.ReservaSangue" class="selo selo-neutro">Hemoderivados reservados</span>
+          </div>
+        </section>
 
         <dl class="dados">
-          <div><dt>Sala</dt><dd>{{ nomeSala(detalhe.RoomId) }}</dd></div>
-          <div><dt>Horário previsto</dt><dd>{{ hora(detalhe.StartTime) }} às {{ hora(detalhe.EndTime) }}</dd></div>
-          <div><dt>Paciente</dt><dd>{{ detalhe.Paciente }}</dd></div>
-          <div><dt>Cirurgião</dt><dd>{{ detalhe.Cirurgiao }}</dd></div>
-          <div><dt>Anestesista</dt><dd>{{ detalhe.Anestesista || '—' }}</dd></div>
-          <div><dt>Anestesia</dt><dd>{{ rotulo(ANESTESIAS, detalhe.Anestesia) }}</dd></div>
-          <div v-if="detalhe.InicioReal"><dt>Início real</dt><dd>{{ hora(detalhe.InicioReal) }}</dd></div>
-          <div v-if="detalhe.FimReal"><dt>Fim real</dt><dd>{{ hora(detalhe.FimReal) }}</dd></div>
-          <div v-if="detalhe.EquipeApoio" class="largo"><dt>Equipe de apoio</dt><dd>{{ detalhe.EquipeApoio }}</dd></div>
-          <div v-if="detalhe.Equipamentos" class="largo"><dt>Materiais e equipamentos</dt><dd>{{ detalhe.Equipamentos }}</dd></div>
-          <div v-if="detalhe.Observacoes" class="largo"><dt>Observações</dt><dd>{{ detalhe.Observacoes }}</dd></div>
-          <div v-if="detalhe.MotivoCancelamento" class="largo"><dt>Motivo do cancelamento</dt><dd>{{ detalhe.MotivoCancelamento }}</dd></div>
+          <div class="dado"><span class="material-icons" aria-hidden="true">person</span><div><dt>Paciente</dt><dd>{{ detalhe.Paciente }}</dd></div></div>
+          <div class="dado"><span class="material-icons" aria-hidden="true">badge</span><div><dt>Cirurgião</dt><dd>{{ detalhe.Cirurgiao }}</dd></div></div>
+          <div class="dado"><span class="material-icons" aria-hidden="true">medical_services</span><div><dt>Anestesista</dt><dd>{{ detalhe.Anestesista || '—' }}</dd></div></div>
+          <div class="dado"><span class="material-icons" aria-hidden="true">vaccines</span><div><dt>Anestesia</dt><dd>{{ rotulo(ANESTESIAS, detalhe.Anestesia) }}</dd></div></div>
+          <div v-if="detalhe.InicioReal" class="dado"><span class="material-icons" aria-hidden="true">play_arrow</span><div><dt>Início real</dt><dd>{{ hora(detalhe.InicioReal) }}</dd></div></div>
+          <div v-if="detalhe.FimReal" class="dado"><span class="material-icons" aria-hidden="true">stop</span><div><dt>Fim real</dt><dd>{{ hora(detalhe.FimReal) }}</dd></div></div>
         </dl>
+
+        <section v-if="equipeDetalhe.length" class="bloco">
+          <h3 class="bloco-titulo"><span class="material-icons" aria-hidden="true">groups</span>Equipe de apoio</h3>
+          <ul class="chips">
+            <li v-for="p in equipeDetalhe" :key="p.nome + p.funcao" class="chip">
+              <span class="chip-avatar" aria-hidden="true">{{ p.nome.charAt(0) }}</span>
+              <span class="chip-texto"><strong>{{ p.nome }}</strong><small v-if="p.funcao">{{ p.funcao }}</small></span>
+            </li>
+          </ul>
+        </section>
+
+        <section v-if="equipamentosDetalhe.length" class="bloco">
+          <h3 class="bloco-titulo"><span class="material-icons" aria-hidden="true">construction</span>Materiais e equipamentos</h3>
+          <ul class="chips">
+            <li v-for="e in equipamentosDetalhe" :key="e" class="chip chip-simples">{{ e }}</li>
+          </ul>
+        </section>
+
+        <section v-if="detalhe.Observacoes" class="bloco">
+          <h3 class="bloco-titulo"><span class="material-icons" aria-hidden="true">notes</span>Observações</h3>
+          <p class="bloco-texto">{{ detalhe.Observacoes }}</p>
+        </section>
+
+        <section v-if="detalhe.MotivoCancelamento" class="bloco bloco-alerta">
+          <h3 class="bloco-titulo"><span class="material-icons" aria-hidden="true">cancel</span>Motivo do cancelamento</h3>
+          <p class="bloco-texto">{{ detalhe.MotivoCancelamento }}</p>
+        </section>
 
         <p v-if="erroAcao" class="erro" role="alert">{{ erroAcao }}</p>
 
@@ -618,7 +780,14 @@ async function trocarSala(sala) {
             <span v-if="errosSala.nome" class="campo-erro">{{ errosSala.nome }}</span>
           </label>
           <label class="campo">Especialidade
-            <ejs-textbox v-model="formSala.especialidade" placeholder="Ex.: Ortopedia" />
+            <ejs-dropdownlist
+              v-model="formSala.especialidade_id"
+              :dataSource="especialidades"
+              :fields="{ text: 'Nome', value: 'Id' }"
+              :showClearButton="true"
+              placeholder="Nenhuma"
+            />
+            <span v-if="errosSala.especialidade_id" class="campo-erro">{{ errosSala.especialidade_id }}</span>
           </label>
         </div>
         <div class="acoes"><ejs-button type="submit" is-primary>Adicionar sala</ejs-button></div>
@@ -659,20 +828,36 @@ async function trocarSala(sala) {
   margin-bottom: 16px;
 }
 .kpi {
+  --kpi-cor: var(--kordis-navy-800);
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 12px;
   padding: 12px 14px;
-  background: var(--kordis-bg-page);
+  background: #fff;
   border: 1px solid var(--kordis-border);
-  border-top: 3px solid var(--kordis-border);
-  border-radius: 8px;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 8%), 0 4px 10px rgb(15 23 42 / 4%);
 }
+.kpi-icone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  font-size: 22px;
+  color: var(--kpi-cor);
+  background: color-mix(in srgb, var(--kpi-cor) 12%, #fff);
+  border-radius: 10px;
+}
+.kpi-texto { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .kpi-valor { font-size: 24px; font-weight: 700; color: var(--kordis-navy-900); line-height: 1.1; }
 .kpi-rotulo { font-size: 12px; color: var(--kordis-text-secondary); }
-.kpi-andamento { border-top-color: var(--kordis-status-andamento-dot); }
-.kpi-agendado { border-top-color: var(--kordis-status-agendado-dot); }
-.kpi-atrasado, .kpi-urgente { border-top-color: var(--kordis-task-urgente); }
+.kpi-andamento { --kpi-cor: #10b981; }
+.kpi-agendado { --kpi-cor: #3b82f6; }
+.kpi-atrasado, .kpi-urgente { --kpi-cor: #ef4444; }
+.kpi-limpeza { --kpi-cor: #f59e0b; }
+.kpi-ocupacao { --kpi-cor: var(--kordis-teal-500); }
 .barra { height: 6px; margin-top: 6px; background: var(--kordis-bg-sidebar); border-radius: 3px; overflow: hidden; }
 .barra-preenchida { display: block; height: 100%; background: var(--kordis-teal-500); }
 
@@ -685,10 +870,23 @@ async function trocarSala(sala) {
   gap: 12px;
   margin-bottom: 12px;
 }
-.navegacao { display: flex; align-items: center; gap: 8px; }
-.seletor-data { width: 150px; }
-.data-extenso { margin-left: 8px; font-size: 14px; font-weight: 600; text-transform: capitalize; color: var(--kordis-text-primary); }
+.navegacao { display: flex; align-items: center; flex-wrap: nowrap; flex: 0 0 auto; gap: 8px; }
+.seletor-data { width: 185px; flex: none; }
+.data-extenso {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 4px;
+  flex: none;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--kordis-text-primary);
+}
+/* Só a 1ª letra maiúscula ("domingo, 15 de novembro de 2026" → "Domingo, ..."); o capitalize deixava "De" em maiúscula. */
+.data-extenso::first-letter { text-transform: uppercase; }
 
+/* Esconde a linha do dia da semana ("Sun 15"), no cabeçalho e no recuo à esquerda: o topo mostra só as salas. */
+.agenda :deep(tr:has(> .e-header-cells)) { display: none; }
 .legenda { display: flex; gap: 14px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--kordis-text-secondary); }
 .legenda-item { display: flex; align-items: center; gap: 6px; }
 .bolinha { width: 10px; height: 10px; border-radius: 50%; }
@@ -717,25 +915,43 @@ async function trocarSala(sala) {
 .vazio-icone { font-size: 44px; color: var(--kordis-teal-500); }
 
 /* Blocos na agenda */
-.reserva { display: flex; flex-direction: column; padding: 4px 6px; color: var(--kordis-text-primary); cursor: pointer; }
+.reserva {
+  display: flex;
+  box-sizing: border-box;
+  height: 100%;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+  padding: 8px 10px;
+  color: var(--kordis-text-primary);
+  border-left: 4px solid var(--kordis-status-agendado-dot);
+  background: var(--kordis-status-agendado-bg);
+  cursor: pointer;
+}
 .reserva-topo { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--kordis-text-secondary); }
+.reserva-status { font-size: 10px; font-weight: 700; text-transform: uppercase; }
 .reserva-icone { font-size: 14px; }
+.reserva-excedente { font-size: 10px; font-weight: 700; color: var(--kordis-danger-text); }
 .reserva-procedimento { font-weight: 700; }
 .reserva-cirurgiao { font-size: 12px; color: var(--kordis-text-secondary); }
+.reserva-paciente { font-size: 11px; color: var(--kordis-text-secondary); }
 
-.agenda :deep(.e-appointment) { border: 0; border-left: 4px solid transparent; color: var(--kordis-text-primary); }
-.agenda :deep(.e-appointment.status-agendado) { background: var(--kordis-status-agendado-bg); border-left-color: var(--kordis-status-agendado-dot); }
-.agenda :deep(.e-appointment.status-em_andamento) { background: var(--kordis-status-andamento-bg); border-left-color: var(--kordis-status-andamento-dot); }
-.agenda :deep(.e-appointment.status-atrasado) {
-  background: color-mix(in srgb, var(--kordis-task-urgente) 15%, var(--kordis-bg-page));
-  border-left-color: var(--kordis-task-urgente);
+/* O tema EJ2 pinta o bloco de roxo com `.e-schedule .e-vertical-view .e-day-wrapper .e-appointment`;
+   o seletor precisa ser mais específico para vencer, e o template tem de ocupar a altura toda. */
+.agenda :deep(.e-vertical-view .e-day-wrapper .e-appointment),
+.agenda :deep(.e-vertical-view .e-all-day-appointment-wrapper .e-appointment) {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
-.agenda :deep(.e-appointment.status-limpeza) {
-  background: color-mix(in srgb, var(--kordis-task-progresso) 18%, var(--kordis-bg-page));
-  border-left-color: var(--kordis-task-progresso);
-}
-.agenda :deep(.e-appointment.status-concluido) { background: var(--kordis-bg-sidebar); border-left-color: var(--kordis-text-secondary); }
-.agenda :deep(.e-appointment.tipo-emergencia) { box-shadow: inset 0 0 0 1px var(--kordis-task-urgente); }
+.agenda :deep(.e-vertical-view .e-day-wrapper .e-appointment > *) { height: 100%; }
+.reserva.status-em_andamento { background: var(--kordis-status-andamento-bg); border-left-color: var(--kordis-status-andamento-dot); }
+.reserva.status-atrasado { background: color-mix(in srgb, var(--kordis-task-urgente) 15%, var(--kordis-bg-page)); border-left-color: var(--kordis-task-urgente); }
+.reserva.status-limpeza { background: color-mix(in srgb, var(--kordis-task-progresso) 18%, var(--kordis-bg-page)); border-left-color: var(--kordis-task-progresso); }
+.reserva.status-concluido { background: var(--kordis-bg-sidebar); border-left-color: var(--kordis-text-secondary); }
+.reserva.tipo-emergencia { box-shadow: inset 0 0 0 1px var(--kordis-task-urgente); }
 
 /* Selos */
 .selo {

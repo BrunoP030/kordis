@@ -35,4 +35,19 @@ return [
         ],
     ],
 
+    /*
+    | S.A.I.R. — previsão de gargalos operacionais por Andar e Setor.
+    | Com SAIR_AI_API_KEY preenchida, consulta o LLM (formato OpenAI chat/completions);
+    | sem a chave (ou com SAIR_AI_ENABLED=false), usa o motor de regras local.
+    */
+    'sair' => [
+        'enabled' => env('SAIR_AI_ENABLED', true),
+        'provider' => env('SAIR_AI_PROVIDER', 'openai'),
+        'api_url' => env('SAIR_AI_API_URL', 'https://api.openai.com/v1/chat/completions'),
+        'api_key' => env('SAIR_AI_API_KEY'),
+        'model' => env('SAIR_AI_MODEL', 'gpt-4o-mini'),
+        // Evita gastar tokens a cada abertura de tela: a análise da IA fica em cache (segundos).
+        'cache_ttl' => (int) env('SAIR_AI_CACHE_TTL', 120),
+    ],
+
 ];

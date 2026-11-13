@@ -52,9 +52,9 @@ export function useNursingTaskPresenter() {
   }
 
   // Retorna { ok: true } ou { ok: false, erros: { campo: 'mensagem' } }.
-  async function criarTarefa(dados) {
+  async function enviar(chamada, mensagemPadrao) {
     try {
-      aplicarTarefa(await nursingTaskService.criar(dados))
+      aplicarTarefa(await chamada())
       return { ok: true }
     } catch (e) {
       const erros = {}
@@ -62,20 +62,23 @@ export function useNursingTaskPresenter() {
         erros[campo] = msgs[0]
       }
       if (!Object.keys(erros).length) {
-        erros.geral = e.response?.data?.message ?? 'Não foi possível criar a tarefa.'
+        erros.geral = e.response?.data?.message ?? mensagemPadrao
       }
       return { ok: false, erros }
     }
   }
 
+  const criarTarefa = (dados) => enviar(() => nursingTaskService.criar(dados), 'Não foi possível criar a atividade.')
+  const editarTarefa = (id, dados) => enviar(() => nursingTaskService.atualizar(id, dados), 'Não foi possível salvar a atividade.')
+
   onMounted(() => {
     carregar()
-    obterEcho().private(canal).listen('.tarefa.atualizada', (evento) => aplicarTarefa(evento.tarefa))
+    obterEcho()?.private(canal).listen('.tarefa.atualizada', (evento) => aplicarTarefa(evento.tarefa))
   })
 
   onUnmounted(() => {
-    obterEcho().leave(canal)
+    obterEcho()?.leave(canal)
   })
 
-  return { tarefas: tarefasVisiveis, carregando, erro, moverTarefa, criarTarefa }
+  return { tarefas: tarefasVisiveis, carregando, erro, moverTarefa, criarTarefa, editarTarefa }
 }

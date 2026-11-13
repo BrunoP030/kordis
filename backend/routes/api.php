@@ -2,9 +2,13 @@
 
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\BedController;
+use App\Http\Controllers\Api\CadastroController;
 use App\Http\Controllers\Api\ClinicalRecordController;
+use App\Http\Controllers\Api\EstruturaController;
 use App\Http\Controllers\Api\NursingTaskController;
+use App\Http\Controllers\Api\OpcoesController;
 use App\Http\Controllers\Api\PatientController;
+use App\Http\Controllers\Api\SairController;
 use App\Http\Controllers\Api\SurgicalBookingController;
 use Illuminate\Support\Facades\Route;
 
@@ -13,6 +17,35 @@ Route::post('/login', [AuthController::class, 'login']);
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
+
+    // Listas de apoio para os seletores (prioridades, categorias, especialidades, tipos de prontuário, leitos).
+    Route::get('/opcoes', [OpcoesController::class, 'index']);
+    Route::get('/opcoes/pacientes', [OpcoesController::class, 'pacientes'])->middleware('permission:leitos.gerenciar|tarefas.criar');
+
+    // Tela "Cadastro": CRUD genérico dos cadastros de apoio (ver App\Cadastros\RegistroCadastros).
+    Route::middleware('permission:cadastros.gerenciar')->prefix('cadastros')->group(function () {
+        Route::get('/', [CadastroController::class, 'definicoes']);
+        Route::get('/{recurso}', [CadastroController::class, 'index']);
+        Route::get('/{recurso}/opcoes', [CadastroController::class, 'opcoes']);
+        Route::post('/{recurso}', [CadastroController::class, 'store']);
+        Route::put('/{recurso}/{id}', [CadastroController::class, 'update']);
+        Route::delete('/{recurso}/{id}', [CadastroController::class, 'destroy']);
+    });
+
+    // Estrutura física (Andares, Setores, Leitos): mesmo CRUD da tela Cadastro, com rotas dedicadas.
+    Route::middleware('permission:cadastros.gerenciar')->group(function () {
+        foreach (['floors' => 'andares', 'sectors' => 'setores', 'beds' => 'leitos'] as $caminho => $recurso) {
+            if ($caminho !== 'beds') {
+                Route::get("/{$caminho}", [EstruturaController::class, 'index'])->defaults('recurso', $recurso);
+            }
+            Route::post("/{$caminho}", [EstruturaController::class, 'store'])->defaults('recurso', $recurso);
+            Route::put("/{$caminho}/{id}", [EstruturaController::class, 'update'])->whereNumber('id')->defaults('recurso', $recurso);
+            Route::delete("/{$caminho}/{id}", [EstruturaController::class, 'destroy'])->whereNumber('id')->defaults('recurso', $recurso);
+        }
+    });
+
+    // S.A.I.R.: análise de gargalos por andar e setor (qualquer usuário autenticado).
+    Route::get('/sair/status', [SairController::class, 'status']);
 
     Route::get('/patients', [PatientController::class, 'index'])->middleware('permission:pacientes.visualizar');
     Route::get('/patients/{patient}', [PatientController::class, 'show'])->middleware('permission:pacientes.visualizar');
@@ -38,6 +71,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/nursing-tasks', [NursingTaskController::class, 'index'])->middleware('permission:dashboard.visualizar');
     Route::post('/nursing-tasks', [NursingTaskController::class, 'store'])->middleware('permission:tarefas.criar');
+    Route::put('/nursing-tasks/{nursingTask}', [NursingTaskController::class, 'update'])->middleware('permission:tarefas.criar');
     Route::put('/nursing-tasks/{nursingTask}/status', [NursingTaskController::class, 'atualizarStatus'])->middleware('permission:dashboard.visualizar');
 
     Route::get('/clinical-records/patients', [ClinicalRecordController::class, 'pacientes'])->middleware('permission:prontuarios.visualizar');

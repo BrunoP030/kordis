@@ -11,6 +11,11 @@ export default {
     return data
   },
 
+  async atualizar(id, dados) {
+    const { data } = await api.put(`/nursing-tasks/${id}`, dados)
+    return data
+  },
+
   async atualizarStatus(id, status) {
     const { data } = await api.put(`/nursing-tasks/${id}/status`, { status })
     return data

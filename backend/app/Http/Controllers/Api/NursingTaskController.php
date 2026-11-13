@@ -28,10 +28,17 @@ class NursingTaskController extends Controller
         return response()->json($this->presenter->paraCard($this->service->criar($request->validated())), 201);
     }
 
+    public function update(NursingTaskRequest $request, NursingTask $nursingTask): JsonResponse
+    {
+        $task = $this->service->atualizar($nursingTask, $request->validated(), $request->user());
+
+        return response()->json($this->presenter->paraCard($task));
+    }
+
     public function atualizarStatus(Request $request, NursingTask $nursingTask): JsonResponse
     {
         // A equipe de limpeza só mexe nos cards de higienização.
-        if ($request->user()->apenasLimpeza() && $nursingTask->categoria !== NursingTask::CATEGORIA_HIGIENIZACAO) {
+        if ($request->user()->apenasLimpeza() && ! $nursingTask->ehHigienizacao()) {
             abort(403, 'Sem permissão para alterar esta tarefa.');
         }
 
@@ -42,7 +49,7 @@ class NursingTaskController extends Controller
             'status.in' => 'Status inválido.',
         ]);
 
-        $task = $this->service->atualizarStatus($nursingTask, $dados['status']);
+        $task = $this->service->atualizarStatus($nursingTask, $dados['status'], $request->user());
 
         return response()->json($this->presenter->paraCard($task));
     }

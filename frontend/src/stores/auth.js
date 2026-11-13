@@ -45,10 +45,14 @@ export const useAuthStore = defineStore('auth', {
     },
 
     async logout() {
-      await api.post('/logout')
-      this.usuario = null
-      this.perfis = []
-      this.permissoes = []
+      // Limpa a sessão local mesmo que a chamada ao servidor falhe (ex.: sessão já expirada).
+      try {
+        await api.post('/logout')
+      } finally {
+        this.usuario = null
+        this.perfis = []
+        this.permissoes = []
+      }
     },
 
     async restaurarSessao() {
