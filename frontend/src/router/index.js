@@ -9,7 +9,13 @@ const routes = [
     meta: { publica: true },
   },
   {
+    // Tela inicial: visão geral da unidade (qualquer usuário autenticado).
     path: '/',
+    name: 'inicio',
+    component: () => import('../views/inicio/InicioPainel.vue'),
+  },
+  {
+    path: '/painel',
     name: 'dashboard',
     component: () => import('../views/dashboard/Dashboard.vue'),
     meta: { permissao: 'dashboard.visualizar' },
@@ -42,6 +48,12 @@ const routes = [
     path: '/acesso-negado',
     name: 'acesso-negado',
     component: () => import('../views/AcessoNegado.vue'),
+  },
+  {
+    // Qualquer endereço desconhecido (antes a tela ficava em branco).
+    path: '/:caminho(.*)*',
+    name: 'nao-encontrada',
+    component: () => import('../views/PaginaNaoEncontrada.vue'),
   },
 ]
 

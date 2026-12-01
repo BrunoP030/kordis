@@ -50,7 +50,10 @@ export function useCadastroPresenter() {
   async function carregarOpcoes(registro = null) {
     const camposFk = atual.value?.campos.filter((c) => c.tipo === 'fk') ?? []
     const pares = await Promise.all(
-      camposFk.map(async (c) => [c.nome, await cadastroService.opcoes(c.recurso, registro?.[c.nome] ?? null)])
+      camposFk.map(async (c) => [
+        c.nome,
+        await cadastroService.opcoes(c.recurso, registro?.[c.nome] ?? null, { origem: chaveAtual.value, campo: c.nome }),
+      ])
     )
     opcoesFk.value = Object.fromEntries(pares)
   }

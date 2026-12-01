@@ -37,17 +37,23 @@ return [
 
     /*
     | S.A.I.R. — previsão de gargalos operacionais por Andar e Setor.
-    | Com SAIR_AI_API_KEY preenchida, consulta o LLM (formato OpenAI chat/completions);
-    | sem a chave (ou com SAIR_AI_ENABLED=false), usa o motor de regras local.
+    | Provedor padrão: OpenAI (token em SAIR_AI_API_KEY). Alternativa: Claude/Anthropic
+    | (SAIR_AI_PROVIDER=anthropic e ANTHROPIC_API_KEY). Sem token (ou com SAIR_AI_ENABLED=false),
+    | usa o motor de regras local, sem custo.
     */
     'sair' => [
         'enabled' => env('SAIR_AI_ENABLED', true),
         'provider' => env('SAIR_AI_PROVIDER', 'openai'),
+        'api_key' => env('SAIR_AI_PROVIDER', 'openai') === 'anthropic' ? env('ANTHROPIC_API_KEY') : env('SAIR_AI_API_KEY'),
         'api_url' => env('SAIR_AI_API_URL', 'https://api.openai.com/v1/chat/completions'),
-        'api_key' => env('SAIR_AI_API_KEY'),
-        'model' => env('SAIR_AI_MODEL', 'gpt-4o-mini'),
-        // Evita gastar tokens a cada abertura de tela: a análise da IA fica em cache (segundos).
-        'cache_ttl' => (int) env('SAIR_AI_CACHE_TTL', 120),
+        'model' => env('SAIR_AI_MODEL', env('SAIR_AI_PROVIDER', 'openai') === 'anthropic' ? 'claude-opus-5-5' : 'gpt-4o-mini'),
+        // Claude: "low" pensa pouco e responde direto (o JSON é curto e objetivo).
+        'effort' => env('SAIR_AI_EFFORT', 'low'),
+        'max_tokens' => (int) env('SAIR_AI_MAX_TOKENS', 2048),
+        // Mesma situação => mesma análise: a resposta fica em cache até os indicadores mudarem (segundos).
+        'cache_ttl' => (int) env('SAIR_AI_CACHE_TTL', 1800),
+        // No máximo uma chamada à API a cada N segundos, mesmo se os dados mudarem muito rápido.
+        'intervalo_min' => (int) env('SAIR_AI_INTERVALO_MIN', 60),
     ],
 
 ];

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Anthropic\Client;
 use App\Models\Bed;
 use App\Models\NursingTask;
 use App\Models\Sector;
@@ -14,9 +15,16 @@ use Illuminate\Support\Facades\Log;
 /**
  * S.A.I.R. — prevê gargalos operacionais por Andar e Setor.
  *
- * Com chave de API configurada, envia os indicadores agregados (sem dados de pacientes) para o
- * LLM e devolve a análise dele. Sem chave, desligada ou se a API falhar, o motor de regras local
- * devolve exatamente a mesma estrutura JSON.
+ * Com o token configurado, envia os indicadores agregados (sem dados de pacientes) para a IA e devolve
+ * a análise dela: OpenAI por padrão (SAIR_AI_API_KEY) ou Claude (SAIR_AI_PROVIDER=anthropic). Sem token,
+ * desligada ou se a API falhar/recusar, o motor de regras local devolve exatamente a mesma estrutura JSON.
+ *
+ * Economia de tokens:
+ *  - só os setores com alguma movimentação vão para a IA, em JSON compacto e sem campos zerados;
+ *  - se o motor local não vê nenhum sinal de alerta, a IA nem é chamada (operação normal custa 0 token);
+ *  - a resposta fica em cache enquanto a situação não muda (esperas arredondadas em faixas de 15 min,
+ *    para o relógio não invalidar o cache a cada minuto) e há no máximo uma chamada por intervalo;
+ *  - saída estruturada (JSON no formato do esquema, sem texto extra) e, no Claude, esforço "low".
  */
 class SairAiService
 {
@@ -25,28 +33,48 @@ class SairAiService
     /** Minutos aguardando higienização a partir dos quais o leito conta como "atrasado". */
     private const LIMPEZA_ATRASADA_MIN = 40;
 
+    /** Esperas de higienização vão para a IA arredondadas nesta faixa (minutos). */
+    private const FAIXA_ESPERA_MIN = 15;
+
+    private const CHAVE_TRAVA = 'sair.ultima_chamada_api';
+
     public function analisarGargalosHospitalares(bool $forcar = false): array
     {
         $indicadores = $this->coletarIndicadores();
+        $local = $this->analisarLocalmente($indicadores);
 
-        if ($this->usaApiReal()) {
-            $chave = 'sair.analise.' . md5(json_encode($indicadores['setores']));
-            $ttl = (int) config('services.sair.cache_ttl');
-
-            if (! $forcar && $ttl > 0 && ($emCache = Cache::get($chave))) {
-                return $emCache;
-            }
-
-            if ($analise = $this->consultarApi($indicadores)) {
-                if ($ttl > 0) {
-                    Cache::put($chave, $analise, $ttl);
-                }
-
-                return $analise;
-            }
+        // Operação normal pelas regras: não há o que a IA analisar, então não gasta tokens.
+        if (! $this->usaApiReal() || ! $local['alertas']) {
+            return $local;
         }
 
-        return $this->analisarLocalmente($indicadores);
+        $entrada = $this->entradaCompacta($indicadores);
+        $chave = 'sair.analise.' . md5(json_encode($entrada));
+        $ttl = (int) config('services.sair.cache_ttl');
+
+        if ($ttl > 0 && ($emCache = Cache::get($chave))) {
+            return $emCache;
+        }
+
+        // Limite de frequência: se a IA foi chamada há pouco, responde com as regras locais por enquanto.
+        if (! $forcar && Cache::has(self::CHAVE_TRAVA)) {
+            return $local;
+        }
+        Cache::put(self::CHAVE_TRAVA, true, max(1, (int) config('services.sair.intervalo_min')));
+
+        $analise = config('services.sair.provider') === 'anthropic'
+            ? $this->consultarClaude($entrada)
+            : $this->consultarOpenAi($entrada);
+
+        if ($analise) {
+            if ($ttl > 0) {
+                Cache::put($chave, $analise, $ttl);
+            }
+
+            return $analise;
+        }
+
+        return $local;
     }
 
     private function usaApiReal(): bool
@@ -111,16 +139,43 @@ class SairAiService
         return ['gerado_em' => $agora->format('H:i'), 'setores' => $lista];
     }
 
-    // ------------------------------------------------------------- API real
-
-    private function consultarApi(array $indicadores): ?array
+    /**
+     * O que vai para a IA: só setores com movimentação, sem campos zerados e com a espera arredondada
+     * (menos tokens, e o cache não muda a cada minuto só porque o relógio andou).
+     */
+    private function entradaCompacta(array $indicadores): array
     {
-        if (config('services.sair.provider') !== 'openai') {
-            Log::warning('S.A.I.R.: provedor "' . config('services.sair.provider') . '" ainda não suportado; usando simulação local.');
+        $setores = [];
+        foreach ($indicadores['setores'] as $s) {
+            $sinais = $s['leitos_ocupados'] + $s['leitos_aguardando_higienizacao'] + $s['tarefas_pendentes'] + $s['cirurgias_atrasadas'];
+            if ($sinais === 0) {
+                continue;
+            }
 
-            return null;
+            $espera = $s['maior_espera_higienizacao_min'];
+            $item = [
+                'andar' => $s['andar'],
+                'setor' => $s['setor'],
+                'tipo' => $s['tipo'],
+                'leitos' => $s['total_leitos'],
+                'ocupados' => $s['leitos_ocupados'],
+                'ocupacao_pct' => $s['taxa_ocupacao_pct'],
+                'aguard_higienizacao' => $s['leitos_aguardando_higienizacao'],
+                'higienizacao_atrasada' => $s['higienizacao_atrasada'],
+                'maior_espera_min' => $espera ? (int) (ceil($espera / self::FAIXA_ESPERA_MIN) * self::FAIXA_ESPERA_MIN) : 0,
+                'tarefas_pendentes' => $s['tarefas_pendentes'],
+                'cirurgias_atrasadas' => $s['cirurgias_atrasadas'],
+            ];
+            $setores[] = array_filter($item, fn ($v) => $v !== 0 && $v !== '');
         }
 
+        return ['limite_higienizacao_min' => self::LIMPEZA_ATRASADA_MIN, 'setores' => $setores];
+    }
+
+    // ------------------------------------------------------------- OpenAI (padrão)
+
+    private function consultarOpenAi(array $entrada): ?array
+    {
         try {
             $resposta = Http::withToken(config('services.sair.api_key'))
                 ->acceptJson()
@@ -128,51 +183,140 @@ class SairAiService
                 ->post(config('services.sair.api_url'), [
                     'model' => config('services.sair.model'),
                     'temperature' => 0.2,
-                    'response_format' => ['type' => 'json_object'],
+                    'max_tokens' => config('services.sair.max_tokens'),
+                    // Saída estruturada: a API devolve só o JSON no formato do esquema.
+                    'response_format' => [
+                        'type' => 'json_schema',
+                        'json_schema' => ['name' => 'analise_sair', 'strict' => true, 'schema' => $this->esquemaResposta()],
+                    ],
                     'messages' => [
                         ['role' => 'system', 'content' => $this->promptDoSistema()],
-                        ['role' => 'user', 'content' => json_encode($indicadores, JSON_UNESCAPED_UNICODE)],
+                        ['role' => 'user', 'content' => json_encode($entrada, JSON_UNESCAPED_UNICODE)],
                     ],
                 ])
                 ->throw();
 
-            $uso = $resposta->json('usage') ?? [];
-            $prompt = (int) ($uso['prompt_tokens'] ?? 0);
-            $completion = (int) ($uso['completion_tokens'] ?? 0);
-            Log::info('S.A.I.R.: consumo de tokens', [
-                'modelo' => config('services.sair.model'),
-                'prompt_tokens' => $prompt,
-                'completion_tokens' => $completion,
+            $entradaTokens = (int) $resposta->json('usage.prompt_tokens', 0);
+            $saidaTokens = (int) $resposta->json('usage.completion_tokens', 0);
+            Log::info('S.A.I.R.: consulta à OpenAI', [
+                'modelo' => $resposta->json('model'),
+                'tokens_entrada' => $entradaTokens,
+                'tokens_saida' => $saidaTokens,
+                'finish_reason' => $resposta->json('choices.0.finish_reason'),
             ]);
+
+            // Resposta cortada ou recusada: segue com as regras locais.
+            if ($resposta->json('choices.0.finish_reason') !== 'stop' || $resposta->json('choices.0.message.refusal')) {
+                return null;
+            }
 
             $json = json_decode((string) $resposta->json('choices.0.message.content'), true);
 
-            return is_array($json) ? $this->normalizar($json, 'api_real', $prompt + $completion) : null;
+            return is_array($json) ? $this->normalizar($json, 'api_real', $entradaTokens + $saidaTokens) : null;
         } catch (\Throwable $e) {
-            // Sem rede, chave inválida, cota esgotada...: o painel continua funcionando com as regras locais.
-            Log::warning('S.A.I.R.: falha na API de IA, usando simulação local.', ['erro' => $e->getMessage()]);
+            // Sem rede, token inválido, sem crédito, limite de uso...: o painel continua com as regras locais.
+            Log::warning('S.A.I.R.: falha ao consultar a OpenAI, usando simulação local.', [
+                'erro' => $e::class . ': ' . $e->getMessage(),
+            ]);
 
             return null;
         }
     }
 
+    // ------------------------------------------------------------- Claude (alternativa)
+
+    private function consultarClaude(array $entrada): ?array
+    {
+        try {
+            $client = new Client(apiKey: config('services.sair.api_key'));
+
+            $resposta = $client->beta->messages->create(
+                model: config('services.sair.model'),
+                maxTokens: config('services.sair.max_tokens'),
+                system: $this->promptDoSistema(),
+                messages: [['role' => 'user', 'content' => json_encode($entrada, JSON_UNESCAPED_UNICODE)]],
+                outputConfig: [
+                    'effort' => config('services.sair.effort'),
+                    'format' => ['type' => 'json_schema', 'schema' => $this->esquemaResposta()],
+                ],
+                // Se o modelo recusar por política, a API tenta outro modelo na mesma chamada.
+                fallbacks: 'default',
+                betas: ['server-side-fallback-2026-07-01'],
+            );
+
+            $tokens = $resposta->usage->inputTokens + $resposta->usage->outputTokens;
+            Log::info('S.A.I.R.: consulta ao Claude', [
+                'modelo' => $resposta->model,
+                'tokens_entrada' => $resposta->usage->inputTokens,
+                'tokens_saida' => $resposta->usage->outputTokens,
+                'stop_reason' => $resposta->stopReason,
+            ]);
+
+            // Recusa ou resposta cortada: segue com as regras locais.
+            if ($resposta->stopReason !== 'end_turn') {
+                return null;
+            }
+
+            foreach ($resposta->content as $bloco) {
+                if ($bloco->type === 'text') {
+                    $json = json_decode($bloco->text, true);
+
+                    return is_array($json) ? $this->normalizar($json, 'api_real', $tokens) : null;
+                }
+            }
+
+            return null;
+        } catch (\Throwable $e) {
+            // Sem rede, chave inválida, sem crédito, limite de uso...: o painel continua com as regras locais.
+            Log::warning('S.A.I.R.: falha ao consultar o Claude, usando simulação local.', [
+                'erro' => $e::class . ': ' . $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /** Formato garantido pela API (saída estruturada): nada de texto fora do JSON. */
+    private function esquemaResposta(): array
+    {
+        $nivel = ['type' => 'string', 'enum' => ['amarelo', 'vermelho']];
+
+        return [
+            'type' => 'object',
+            'properties' => [
+                'status_geral' => ['type' => 'string', 'enum' => ['verde', 'amarelo', 'vermelho']],
+                'resumo_curto' => ['type' => 'string'],
+                'alertas' => [
+                    'type' => 'array',
+                    'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'nivel' => $nivel,
+                            'andar' => ['type' => 'string'],
+                            'setor' => ['type' => 'string'],
+                            'problema' => ['type' => 'string'],
+                            'acao_recomendada' => ['type' => 'string'],
+                        ],
+                        'required' => ['nivel', 'andar', 'setor', 'problema', 'acao_recomendada'],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            'required' => ['status_geral', 'resumo_curto', 'alertas'],
+            'additionalProperties' => false,
+        ];
+    }
+
     private function promptDoSistema(): string
     {
         return <<<'PROMPT'
-Você é a S.A.I.R., assistente de operações de um hospital. Receberá um JSON com indicadores por Andar e Setor
-(ocupação de leitos, leitos aguardando higienização e há quantos minutos, tarefas pendentes no Kanban e cirurgias atrasadas).
-Identifique gargalos operacionais atuais ou iminentes. Responda ESTRITAMENTE com um único objeto JSON, sem texto fora dele
-e sem markdown, neste formato:
-{
-  "status_geral": "verde" | "amarelo" | "vermelho",
-  "resumo_curto": "frase curta (até 60 caracteres)",
-  "alertas": [
-    { "nivel": "amarelo" | "vermelho", "andar": "nome do andar exatamente como recebido", "setor": "nome do setor exatamente como recebido",
-      "problema": "diagnóstico objetivo com números", "acao_recomendada": "ação imediata e prática" }
-  ]
-}
-Regras: use "verde" e "alertas": [] quando não houver gargalo; ordene os alertas do mais grave ao menos grave;
-status_geral é o pior nível entre os alertas; não invente dados; não cite pacientes.
+Você é a S.A.I.R., assistente de operações de um hospital. Recebe, em JSON, indicadores atuais por Andar e Setor
+(só setores com movimentação; campo ausente = 0): leitos, ocupados, ocupacao_pct, aguard_higienizacao,
+higienizacao_atrasada (leitos esperando limpeza além de limite_higienizacao_min), maior_espera_min,
+tarefas_pendentes do Kanban e cirurgias_atrasadas.
+Aponte gargalos atuais ou iminentes, do mais grave ao menos grave. Português do Brasil, frases curtas e objetivas,
+com os números. Use os nomes de andar e setor exatamente como recebidos. Não invente dados nem cite pacientes.
+resumo_curto: até 60 caracteres. status_geral: o pior nível entre os alertas ("verde" e lista vazia se não houver gargalo).
 PROMPT;
     }
 
@@ -250,7 +394,7 @@ PROMPT;
 
     // ------------------------------------------------------------- saída
 
-    /** Garante o contrato JSON mesmo que o LLM devolva campos faltando ou fora do padrão. */
+    /** Garante o contrato JSON mesmo que a resposta venha com campos faltando ou fora do padrão. */
     private function normalizar(array $dados, string $modo, int $tokens): array
     {
         $nivel = fn ($n) => is_string($n) && array_key_exists($n, self::NIVEIS) ? $n : 'amarelo';
@@ -271,7 +415,7 @@ PROMPT;
             'status_geral' => $nivel($dados['status_geral'] ?? ($alertas[0]['nivel'] ?? 'verde')),
             'resumo_curto' => (string) ($dados['resumo_curto'] ?? ''),
             'alertas' => $alertas,
-            'meta' => ['modo' => $modo, 'tokens_utilizados' => $tokens, 'atualizado_em' => now()->format('H:i')],
+            'meta' => ['modo' => $modo, 'provedor' => config('services.sair.provider'), 'tokens_utilizados' => $tokens, 'atualizado_em' => now()->format('H:i')],
         ];
     }
 }

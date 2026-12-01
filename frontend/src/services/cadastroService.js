@@ -14,8 +14,13 @@ export default {
   },
 
   // Só os ativos; "incluir" acrescenta o valor atual mesmo que esteja inativo (para edição).
-  async opcoes(recurso, incluir = null) {
-    const { data } = await api.get(`/cadastros/${recurso}/opcoes`, { params: incluir ? { incluir } : {} })
+  // origem/campo: cadastro e campo que pedem as opções, para o servidor aplicar o filtro daquele campo
+  // (ex.: em "Alergias dos pacientes", só pacientes com "Possui alergia" = Sim).
+  async opcoes(recurso, incluir = null, { origem = null, campo = null } = {}) {
+    const params = {}
+    if (incluir) params.incluir = incluir
+    if (origem && campo) Object.assign(params, { origem, campo })
+    const { data } = await api.get(`/cadastros/${recurso}/opcoes`, { params })
     return data
   },
 

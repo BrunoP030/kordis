@@ -44,6 +44,7 @@ class NursingTaskPresenter
             'PrioridadeNivel' => self::NIVEIS[$task->prioridade?->nome] ?? 'media',
             'Setor' => $task->leito?->sector?->nome,
             'Andar' => $task->leito?->sector?->floor?->nome,
+            'ResponsavelId' => $task->responsavel_id,
             'Responsavel' => $task->responsavel?->nome_completo,
             'Horario' => $task->updated_at?->format('d/m H:i'),
             'CategoriaId' => $task->categoria_id,

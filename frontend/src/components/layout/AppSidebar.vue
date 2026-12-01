@@ -1,11 +1,15 @@
 <template>
-  <aside class="sidebar" :class="{ 'sidebar--collapsed': ui.sidebarCollapsed }">
+  <aside
+    class="sidebar"
+    :class="{ 'sidebar--collapsed': recolhida, 'sidebar--gaveta': ui.ehMovel, 'sidebar--aberta': ui.ehMovel && ui.gavetaAberta }"
+    :aria-hidden="ui.ehMovel && !ui.gavetaAberta ? 'true' : undefined"
+  >
     <div class="sidebar__brand">
-      <button class="sidebar__toggle" @click="ui.alternarSidebar" aria-label="Recolher menu">
-        <span class="material-icons">menu</span>
+      <button class="sidebar__toggle" @click="ui.alternarSidebar" :aria-label="rotuloBotao" :title="rotuloBotao">
+        <span class="material-icons">{{ ui.ehMovel ? 'close' : 'menu' }}</span>
       </button>
       <img
-        v-if="!ui.sidebarCollapsed"
+        v-if="!recolhida"
         class="sidebar__logo"
         src="../../assets/brand/kordis-logo.png"
         alt="Kordis"
@@ -22,10 +26,10 @@
         :key="item.routeName"
         :to="{ name: item.routeName }"
         class="sidebar__item"
-        :title="ui.sidebarCollapsed ? item.label : null"
+        :title="recolhida ? item.label : null"
       >
         <span class="material-icons">{{ item.icon }}</span>
-        <span v-if="!ui.sidebarCollapsed" class="sidebar__label">{{ item.label }}</span>
+        <span v-if="!recolhida" class="sidebar__label">{{ item.label }}</span>
       </router-link>
     </nav>
   </aside>
@@ -41,7 +45,14 @@ const ui = useUiStore()
 const authStore = useAuthStore()
 
 // some sozinho o item cujo perfil logado não tem a permissão exigida
-const itensVisiveis = computed(() => navigation.filter((item) => authStore.tem(item.permission)))
+const itensVisiveis = computed(() => navigation.filter((item) => !item.permission || authStore.tem(item.permission)))
+
+// No celular o menu é uma gaveta completa: o modo "recolhido" (só ícones) vale só no desktop.
+const recolhida = computed(() => ui.sidebarCollapsed && !ui.ehMovel)
+const rotuloBotao = computed(() => {
+  if (ui.ehMovel) return 'Fechar menu'
+  return ui.sidebarCollapsed ? 'Expandir menu' : 'Recolher menu'
+})
 </script>
 
 <style scoped>
@@ -56,6 +67,25 @@ const itensVisiveis = computed(() => navigation.filter((item) => authStore.tem(i
 }
 .sidebar--collapsed {
   width: var(--kordis-sidebar-width-collapsed);
+}
+/* Celular: gaveta fixa sobre o conteúdo, escondida até o botão de menu da topbar abrir. */
+.sidebar--gaveta {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 950;
+  width: min(280px, 85vw);
+  transform: translateX(-100%);
+  transition: transform 0.2s ease;
+  box-shadow: none;
+}
+.sidebar--gaveta.sidebar--aberta {
+  transform: translateX(0);
+  box-shadow: 0 0 24px rgb(15 23 42 / 30%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar, .sidebar--gaveta { transition: none; }
 }
 
 .sidebar__brand {

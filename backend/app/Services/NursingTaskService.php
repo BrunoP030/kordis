@@ -48,17 +48,23 @@ class NursingTaskService
 
         $task->update($dados);
 
-        return $this->atualizarStatus($task, $novoStatus, $usuario);
+        // Responsável escolhido no formulário prevalece sobre a atribuição automática de quem moveu o card.
+        return $this->atualizarStatus($task, $novoStatus, $usuario, array_key_exists('responsavel_id', $dados));
     }
 
-    public function atualizarStatus(NursingTask $task, string $novoStatus, ?User $usuario = null): NursingTask
+    /**
+     * @param bool $responsavelDefinido true quando o responsável veio do formulário: não é sobrescrito
+     *                                  pelo funcionário de quem mudou o status.
+     */
+    public function atualizarStatus(NursingTask $task, string $novoStatus, ?User $usuario = null, bool $responsavelDefinido = false): NursingTask
     {
         $mudou = $task->status !== $novoStatus;
+        $atribuirAutomatico = $mudou && ! $responsavelDefinido && $usuario?->funcionario_id && $novoStatus !== 'a_fazer';
 
         $task->update([
             'status' => $novoStatus,
             'concluido_em' => $novoStatus === 'concluido' ? ($task->concluido_em ?? now()) : null,
-        ] + ($mudou && $usuario?->funcionario_id && $novoStatus !== 'a_fazer' ? ['responsavel_id' => $usuario->funcionario_id] : []));
+        ] + ($atribuirAutomatico ? ['responsavel_id' => $usuario->funcionario_id] : []));
 
         // Limpeza concluída: o leito que aguardava higienização volta para "Vago".
         if ($mudou && $novoStatus === 'concluido' && $task->ehHigienizacao() && $task->leito_id) {

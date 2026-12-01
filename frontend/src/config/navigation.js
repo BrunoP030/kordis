@@ -19,6 +19,12 @@
  */
 export default [
   {
+    // Sem "permission": aparece para qualquer usuário logado.
+    label: 'Início',
+    icon: 'home',
+    routeName: 'inicio',
+  },
+  {
     label: 'Painel',
     icon: 'dashboard',
     routeName: 'dashboard',

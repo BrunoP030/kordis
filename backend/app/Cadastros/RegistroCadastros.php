@@ -14,6 +14,7 @@ use App\Models\Patient;
 use App\Models\Prioridade;
 use App\Models\Sector;
 use App\Models\TipoProntuario;
+use App\Support\SimNao;
 use Illuminate\Support\Facades\Auth;
 
 /**
@@ -106,6 +107,7 @@ final class RegistroCadastros
                     self::campo('email', 'E-mail', 'email', max: 255, grid: false),
                     self::campo('endereco', 'Endereço', 'texto', max: 255, grid: false),
                     self::campo('cargo_id', 'Cargo', 'fk', recurso: 'cargos'),
+                    self::campo('especialidade_id', 'Especialidade', 'fk', recurso: 'especialidades', grid: false),
                     self::campo('registro_profissional', 'Registro profissional (CRM, COREN…)', 'texto', max: 30, grid: false),
                     self::campo('data_admissao', 'Data de admissão', 'data', grid: false),
                     self::campo('ativo', 'Ativo', 'simnao'),
@@ -116,9 +118,11 @@ final class RegistroCadastros
                 'singular' => 'especialidade',
                 'modelo' => Especialidade::class,
                 'rotulo' => 'nome',
+                'ativo' => 'ativo',
                 'campos' => [
                     self::campo('nome', 'Nome', 'texto', obrigatorio: true, max: 80, unico: true),
                     self::campo('descricao', 'Descrição', 'texto', max: 255),
+                    self::campo('ativo', 'Ativo', 'simnao'),
                 ],
             ],
             'prioridades' => [
@@ -204,7 +208,9 @@ final class RegistroCadastros
                     }
                 },
                 'campos' => [
-                    self::campo('paciente_id', 'Paciente', 'fk', obrigatorio: true, recurso: 'pacientes'),
+                    // Só pacientes marcados com "Possui alergia" = Sim (1).
+                    self::campo('paciente_id', 'Paciente', 'fk', obrigatorio: true, recurso: 'pacientes', filtro: ['alergias' => SimNao::SIM],
+                        avisoFiltro: 'Selecione um paciente marcado com "Possui alergia" = Sim (ajuste em Cadastro → Pacientes).'),
                     self::campo('alergia_id', 'Alergia', 'fk', obrigatorio: true, recurso: 'alergias', unicoCom: 'paciente_id'),
                     self::campo('gravidade', 'Gravidade', 'opcoes', obrigatorio: true, opcoes: [
                         ['leve', 'Leve'], ['moderada', 'Moderada'], ['grave', 'Grave'],
@@ -244,7 +250,11 @@ final class RegistroCadastros
         array $opcoes = [],
         array $regras = [],
         ?string $unicoCom = null,
+        array $filtro = [],
+        ?string $avisoFiltro = null,
     ): array {
-        return compact('nome', 'rotulo', 'tipo', 'obrigatorio', 'max', 'unico', 'grid', 'recurso', 'opcoes', 'regras', 'unicoCom');
+        // filtro (só fk): condições extras [coluna => valor] para as opções do combobox e para a validação;
+        // avisoFiltro: mensagem de erro quando o valor escolhido não atende ao filtro.
+        return compact('nome', 'rotulo', 'tipo', 'obrigatorio', 'max', 'unico', 'grid', 'recurso', 'opcoes', 'regras', 'unicoCom', 'filtro', 'avisoFiltro');
     }
 }

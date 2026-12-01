@@ -94,15 +94,7 @@ async function salvar() {
   <section class="painel">
     <div class="topo">
       <h1 class="titulo">Prontuários</h1>
-      <ejs-button
-        v-if="podeCriar"
-        is-primary
-        :disabled="!paciente"
-        :title="paciente ? 'Adicionar prontuário' : 'Selecione um paciente para adicionar um prontuário'"
-        @click="abrirModal"
-      >
-        <span class="material-icons">add</span> Adicionar Prontuário
-      </ejs-button>
+      <!-- A ação de novo registro fica no cabeçalho do paciente selecionado. -->
     </div>
 
     <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
@@ -153,7 +145,7 @@ async function salvar() {
               </p>
             </div>
 
-            <ejs-button v-if="podeCriar" is-primary title="Registrar uma nova evolução clínica" @click="abrirModal">
+            <ejs-button v-if="podeCriar" :is-primary="true" title="Registrar uma nova evolução clínica" @click="abrirModal">
               <span class="material-icons">add</span> Novo Registro / Evolução Clínica
             </ejs-button>
           </header>
@@ -222,7 +214,7 @@ async function salvar() {
 
         <div class="acoes">
           <ejs-button type="button" @click="dialogo?.hide()">Cancelar</ejs-button>
-          <ejs-button type="submit" is-primary :disabled="enviando">{{ enviando ? 'Salvando...' : 'Salvar registro' }}</ejs-button>
+          <ejs-button type="submit" :is-primary="true" :disabled="enviando">{{ enviando ? 'Salvando...' : 'Salvar registro' }}</ejs-button>
         </div>
       </form>
     </ejs-dialog>
@@ -234,7 +226,7 @@ async function salvar() {
 .titulo { margin: 0; font-size: 20px; color: var(--kordis-navy-900); }
 .erro { color: var(--kordis-danger-text); }
 
-.layout { display: grid; grid-template-columns: 280px 1fr; gap: 20px; align-items: start; }
+.layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; }
 
 /* Pacientes */
 .pacientes { display: flex; flex-direction: column; gap: 10px; }
@@ -307,7 +299,8 @@ async function salvar() {
   font-weight: 600;
   color: var(--kordis-danger-text);
   background: color-mix(in srgb, var(--kordis-task-urgente) 12%, var(--kordis-bg-page));
-  border-radius: 999px;
+  /* Raio moderado: com várias alergias o texto quebra em linhas e um "pill" virava uma bolha. */
+  border-radius: 8px;
 }
 .alergia .material-icons { font-size: 16px; margin: 0; }
 
@@ -354,4 +347,11 @@ async function salvar() {
 .campo { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--kordis-text-secondary); }
 .campo-erro { color: var(--kordis-danger-text); font-size: 12px; }
 .acoes { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Celular: lista de pacientes em cima (com rolagem própria) e o prontuário embaixo. */
+@media (max-width: 768px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .pacientes { max-height: 40vh; overflow-y: auto; }
+  .ficha { flex-direction: column; align-items: stretch; }
+}
 </style>

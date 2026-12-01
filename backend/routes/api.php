@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\BedController;
 use App\Http\Controllers\Api\CadastroController;
 use App\Http\Controllers\Api\ClinicalRecordController;
 use App\Http\Controllers\Api\EstruturaController;
+use App\Http\Controllers\Api\InicioController;
 use App\Http\Controllers\Api\NursingTaskController;
 use App\Http\Controllers\Api\OpcoesController;
 use App\Http\Controllers\Api\PatientController;
@@ -20,8 +21,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Listas de apoio para os seletores (prioridades, categorias, especialidades, tipos de prontuário, leitos).
     Route::get('/opcoes', [OpcoesController::class, 'index']);
-    Route::get('/opcoes/pacientes', [OpcoesController::class, 'pacientes'])->middleware('permission:leitos.gerenciar|tarefas.criar');
-
+    Route::get('/opcoes/pacientes', [OpcoesController::class, 'pacientes'])->middleware('permission:leitos.gerenciar|tarefas.criar|centro-cirurgico.gerenciar');
     // Tela "Cadastro": CRUD genérico dos cadastros de apoio (ver App\Cadastros\RegistroCadastros).
     Route::middleware('permission:cadastros.gerenciar')->prefix('cadastros')->group(function () {
         Route::get('/', [CadastroController::class, 'definicoes']);
@@ -46,6 +46,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // S.A.I.R.: análise de gargalos por andar e setor (qualquer usuário autenticado).
     Route::get('/sair/status', [SairController::class, 'status']);
+
+    // Tela de Início: próximos compromissos (conforme o perfil) e ocupação geral.
+    Route::get('/inicio', [InicioController::class, 'index']);
 
     Route::get('/patients', [PatientController::class, 'index'])->middleware('permission:pacientes.visualizar');
     Route::get('/patients/{patient}', [PatientController::class, 'show'])->middleware('permission:pacientes.visualizar');
