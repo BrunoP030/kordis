@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import sairService from '../../services/sairService'
+import { storeToRefs } from 'pinia'
+import { useSairStore } from '../../stores/sair'
 
 // Cores do semáforo: verde = normal, amarelo = atenção, vermelho = gargalo crítico.
 const NIVEIS = {
@@ -8,30 +9,17 @@ const NIVEIS = {
   amarelo: { cor: '#F59E0B', texto: 'Atenção' },
   vermelho: { cor: '#EF4444', texto: 'Gargalo crítico' },
 }
-const INTERVALO_MS = 2 * 60 * 1000
 
-const analise = ref(null)
-const carregando = ref(false)
-const erro = ref(false)
+// Análise compartilhada com a tela de Início; atualiza sozinha (sem botão).
+const sair = useSairStore()
+const { analise, erro } = storeToRefs(sair)
+
 const aberto = ref(false)
 const raiz = ref(null)
-let timer = null
 
 const nivel = computed(() => (erro.value ? null : NIVEIS[analise.value?.status_geral] ?? null))
 const cor = computed(() => nivel.value?.cor ?? '#94A3B8')
 const critico = computed(() => analise.value?.status_geral === 'vermelho' && !erro.value)
-
-async function carregar(atualizar = false) {
-  carregando.value = true
-  try {
-    analise.value = await sairService.status({ atualizar })
-    erro.value = false
-  } catch {
-    erro.value = true
-  } finally {
-    carregando.value = false
-  }
-}
 
 const aoClicarFora = (e) => {
   if (aberto.value && raiz.value && !raiz.value.contains(e.target)) aberto.value = false
@@ -41,13 +29,12 @@ const aoTeclar = (e) => {
 }
 
 onMounted(() => {
-  carregar()
-  timer = setInterval(() => carregar(), INTERVALO_MS)
+  sair.iniciar()
   document.addEventListener('click', aoClicarFora)
   document.addEventListener('keydown', aoTeclar)
 })
 onBeforeUnmount(() => {
-  clearInterval(timer)
+  sair.parar()
   document.removeEventListener('click', aoClicarFora)
   document.removeEventListener('keydown', aoTeclar)
 })
@@ -75,11 +62,12 @@ onBeforeUnmount(() => {
         <span class="sair__dot sair__dot--estatico" :style="{ '--sair-cor': cor }" aria-hidden="true"></span>
         <div>
           <strong class="sair__titulo">{{ erro ? 'S.A.I.R. indisponível' : (analise?.resumo_curto || nivel?.texto) }}</strong>
-          <span v-if="nivel" class="sair__sub">{{ nivel.texto }}</span>
+          <!-- Só mostra o nível quando ele acrescenta algo ao resumo (evita "Operação normal" duas vezes). -->
+          <span v-if="nivel && !(analise?.resumo_curto ?? '').startsWith(nivel.texto)" class="sair__sub">{{ nivel.texto }}</span>
         </div>
       </header>
 
-      <p v-if="erro" class="sair__vazio">Não foi possível obter a análise agora. Tente atualizar.</p>
+      <p v-if="erro" class="sair__vazio">Não foi possível obter a análise agora. Uma nova tentativa é feita automaticamente.</p>
       <p v-else-if="!analise" class="sair__vazio">Carregando análise...</p>
       <p v-else-if="!analise.alertas.length" class="sair__vazio">Nenhum gargalo previsto nos andares e setores.</p>
 
@@ -94,14 +82,10 @@ onBeforeUnmount(() => {
       <footer class="sair__rodape">
         <span class="sair__meta">
           <template v-if="analise">
-            {{ analise.meta.modo === 'api_real' ? 'IA' : 'Simulação local' }} · {{ analise.meta.atualizado_em }}
-            <template v-if="analise.meta.modo === 'api_real'"> · {{ analise.meta.tokens_utilizados }} tokens</template>
+            {{ analise.meta.modo === 'api_real' ? (analise.meta.provedor === 'anthropic' ? 'Claude (IA)' : 'OpenAI (IA)') : 'Regras locais' }} · atualizado às {{ analise.meta.atualizado_em }}
           </template>
         </span>
-        <button type="button" class="sair__atualizar" :disabled="carregando" @click="carregar(true)">
-          <span class="material-icons" :class="{ girando: carregando }" aria-hidden="true">refresh</span>
-          {{ carregando ? 'Analisando...' : 'Atualizar Análise' }}
-        </button>
+        <span class="sair__auto"><span class="material-icons" aria-hidden="true">autorenew</span> Atualização automática</span>
       </footer>
     </div>
   </div>
@@ -193,13 +177,6 @@ onBeforeUnmount(() => {
   padding: 0.6rem 0.9rem; border-top: 1px solid var(--kordis-border);
 }
 .sair__meta { font-size: 0.68rem; color: var(--kordis-text-secondary); }
-.sair__atualizar {
-  display: inline-flex; align-items: center; gap: 0.25rem;
-  padding: 0.3rem 0.65rem; border: 0; border-radius: 6px;
-  background: var(--kordis-navy-800); color: #fff; font: inherit; font-size: 0.75rem; font-weight: 600; cursor: pointer;
-}
-.sair__atualizar:disabled { opacity: 0.6; cursor: progress; }
-.sair__atualizar .material-icons { font-size: 1rem; }
-.girando { animation: sair-giro 1s linear infinite; }
-@keyframes sair-giro { to { transform: rotate(360deg); } }
+.sair__auto { display: inline-flex; align-items: center; gap: 0.2rem; font-size: 0.68rem; color: var(--kordis-text-secondary); }
+.sair__auto .material-icons { font-size: 0.9rem; }
 </style>

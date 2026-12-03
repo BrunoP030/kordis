@@ -5,12 +5,12 @@
       <ejs-textbox v-model="email" placeholder="E-mail" floatLabelType="Auto" type="email" />
       <ejs-textbox v-model="senha" placeholder="Senha" floatLabelType="Auto" type="password" />
       <p v-if="erro" class="login__erro">{{ erro }}</p>
-      <ejs-button cssClass="e-primary" isPrimary="true" type="submit" :disabled="carregando">
+      <ejs-button :is-primary="true" type="submit" :disabled="carregando">
         {{ carregando ? 'Entrando...' : 'Entrar' }}
       </ejs-button>
 
       <div v-if="mostrarAtalhos" class="login__atalhos" aria-label="Acesso rápido para demonstração">
-        <span class="login__atalhos-titulo">Acesso rápido (demonstração)</span>
+        <span class="login__atalhos-titulo">Entrar como (demonstração)</span>
         <div class="login__atalhos-lista">
           <button
             v-for="a in ATALHOS"
@@ -18,10 +18,11 @@
             type="button"
             class="login__atalho"
             :disabled="carregando"
+            :title="`Entrar como ${a.rotulo}`"
             @click="entrarComo(a)"
           >
             <span class="material-icons" aria-hidden="true">{{ a.icone }}</span>
-            Logar como {{ a.rotulo }}
+            {{ a.rotulo }}
           </button>
         </div>
       </div>
@@ -62,13 +63,20 @@ function entrarComo(atalho) {
 }
 
 async function entrar() {
-  carregando.value = true
   erro.value = null
+  if (!email.value.trim() || !senha.value) {
+    erro.value = 'Informe o e-mail e a senha.'
+    return
+  }
+  carregando.value = true
   try {
-    await authStore.login(email.value, senha.value)
-    router.push(route.query.redirect ?? { name: 'dashboard' })
+    await authStore.login(email.value.trim(), senha.value)
+    router.push(route.query.redirect ?? { name: 'inicio' })
   } catch (e) {
-    erro.value = 'E-mail ou senha inválidos.'
+    // 422 = credenciais recusadas; sem resposta = servidor fora do ar.
+    erro.value = e.response?.status === 422
+      ? 'E-mail ou senha inválidos.'
+      : 'Não foi possível conectar ao servidor. Tente novamente em instantes.'
   } finally {
     carregando.value = false
   }

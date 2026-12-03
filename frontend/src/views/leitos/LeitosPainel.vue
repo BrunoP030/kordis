@@ -89,7 +89,8 @@ const medicos = ref([])
 
 async function carregarOpcoes() {
   try {
-    const [lista, cadastros] = await Promise.all([opcoesService.pacientes(), opcoesService.cadastros()])
+    // recarregar: médicos ativados/inativados já refletem na próxima abertura do modal.
+    const [lista, cadastros] = await Promise.all([opcoesService.pacientes(), opcoesService.cadastros({ recarregar: true })])
     pacientes.value = lista
     medicos.value = cadastros.Medicos ?? []
   } catch {
@@ -122,6 +123,7 @@ function validar() {
   if (!form.status) erros.status = 'O status é obrigatório.'
   if (form.status === 'ocupado') {
     if (!form.paciente_id) erros.paciente_id = 'Selecione o paciente para ocupar o leito.'
+    if (!form.medico_id) erros.medico_id = 'Selecione o médico responsável pelo leito.'
     if (!form.entrada_em) erros.entrada_em = 'Informe a data/hora de entrada.'
     else if (form.previsao_alta && paraData(form.previsao_alta) < paraData(form.entrada_em)) {
       erros.previsao_alta = 'A previsão de alta não pode ser antes da entrada.'
@@ -136,7 +138,7 @@ async function salvar() {
   const extras = form.status === 'ocupado'
     ? {
         paciente_id: form.paciente_id,
-        medico_id: form.medico_id || null,
+        medico_id: form.medico_id,
         entrada_em: paraDataHora(form.entrada_em),
         previsao_alta: form.previsao_alta ? paraData(form.previsao_alta) : null,
       }
@@ -273,7 +275,7 @@ async function salvar() {
         </p>
 
         <template v-if="form.status === 'ocupado'">
-          <label class="campo">Paciente
+          <label class="campo">Paciente *
             <ejs-dropdownlist
               v-model="form.paciente_id"
               :dataSource="pacientes"
@@ -284,17 +286,19 @@ async function salvar() {
             />
             <span v-if="erros.paciente_id" class="campo-erro">{{ erros.paciente_id }}</span>
           </label>
-          <label class="campo">Médico responsável
+          <label class="campo">Médico responsável *
             <ejs-dropdownlist
               v-model="form.medico_id"
               :dataSource="medicos"
               :fields="{ text: 'Nome', value: 'Id' }"
-              :showClearButton="true"
+              :allowFiltering="true"
+              filterType="Contains"
               placeholder="Selecione o médico"
+              noRecordsTemplate="Nenhum médico ativo cadastrado"
             />
             <span v-if="erros.medico_id" class="campo-erro">{{ erros.medico_id }}</span>
           </label>
-          <label class="campo">Entrada
+          <label class="campo">Entrada *
             <ejs-datetimepicker v-model="form.entrada_em" format="dd/MM/yyyy HH:mm" />
             <span v-if="erros.entrada_em" class="campo-erro">{{ erros.entrada_em }}</span>
           </label>
@@ -306,7 +310,7 @@ async function salvar() {
 
         <div class="acoes">
           <ejs-button type="button" @click="dialogo?.hide()">Cancelar</ejs-button>
-          <ejs-button type="submit" is-primary :disabled="enviando">
+          <ejs-button type="submit" :is-primary="true" :disabled="enviando">
             {{ enviando ? 'Salvando...' : 'Salvar' }}
           </ejs-button>
         </div>

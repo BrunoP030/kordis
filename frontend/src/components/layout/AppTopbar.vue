@@ -1,6 +1,20 @@
 <template>
   <header class="topbar">
-    <span class="topbar__titulo">SISTEMA OPERACIONAL</span>
+    <div class="topbar__esquerda">
+      <!-- Celular: abre a gaveta do menu lateral. -->
+      <button
+        v-if="ui.ehMovel"
+        type="button"
+        class="topbar__menu-movel"
+        aria-label="Abrir menu"
+        title="Abrir menu"
+        :aria-expanded="ui.gavetaAberta"
+        @click.stop="ui.alternarSidebar"
+      >
+        <span class="material-icons" aria-hidden="true">menu</span>
+      </button>
+      <span class="topbar__titulo">SISTEMA OPERACIONAL</span>
+    </div>
 
     <div class="topbar__direita">
       <SairStatusWidget v-if="authStore.usuario" />
@@ -32,7 +46,7 @@
           </div>
           <button type="button" class="topbar__sair" role="menuitem" :disabled="saindo" @click="sair">
             <span class="material-icons" aria-hidden="true">logout</span>
-            {{ saindo ? 'Saindo...' : 'Sair / Trocar Usuário' }}
+            {{ saindo ? 'Saindo...' : 'Sair / trocar usuário' }}
           </button>
         </div>
       </div>
@@ -44,9 +58,11 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
+import { useUiStore } from '../../stores/ui'
 import SairStatusWidget from './SairStatusWidget.vue'
 
 const authStore = useAuthStore()
+const ui = useUiStore()
 const router = useRouter()
 
 const ROTULOS_PERFIL = {
@@ -196,4 +212,26 @@ onBeforeUnmount(() => {
 .topbar__sair:hover { background: #fff1f2; }
 .topbar__sair:disabled { opacity: 0.6; cursor: progress; }
 .topbar__sair .material-icons { font-size: 1.1rem; }
+
+.topbar__esquerda { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.topbar__menu-movel {
+  display: flex;
+  align-items: center;
+  padding: 0.25rem;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  cursor: pointer;
+}
+.topbar__menu-movel:hover { background: rgba(255, 255, 255, 0.1); }
+.topbar__menu-movel:focus-visible { outline: 2px solid var(--kordis-teal-500); }
+
+/* Celular: só o essencial (menu, S.A.I.R. e avatar); nome e perfil ficam no menu do usuário. */
+@media (max-width: 768px) {
+  .topbar { padding: 0 0.75rem; }
+  .topbar__titulo, .topbar__usuario-texto { display: none; }
+  .topbar__direita { gap: 0.5rem; }
+  .topbar__dropdown { width: min(260px, calc(100vw - 24px)); }
+}
 </style>

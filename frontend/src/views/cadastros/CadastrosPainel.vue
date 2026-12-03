@@ -8,14 +8,19 @@ import { DatePickerComponent as EjsDatepicker } from '@syncfusion/ej2-vue-calend
 import { ButtonComponent as EjsButton } from '@syncfusion/ej2-vue-buttons'
 import { L10n } from '@syncfusion/ej2-base'
 import { useCadastroPresenter } from '../../presenters/useCadastroPresenter'
+import { useUiStore } from '../../stores/ui'
 
 provide('grid', [Page, Sort])
+
+const ui = useUiStore()
+// No celular o grid mostra só a coluna principal e mais estas; a ficha completa abre no toque duplo.
+const COLUNAS_MOVEL = 3
 
 L10n.load({
   'pt-BR': {
     grid: { EmptyRecord: 'Nenhum registro cadastrado' },
     pager: {
-      currentPageInfo: '{0} de {1} páginas',
+      currentPageInfo: 'Página {0} de {1}',
       totalItemsInfo: '({0} registros)',
       totalItemInfo: '({0} registro)',
       firstPageTooltip: 'Primeira página',
@@ -53,24 +58,34 @@ function formatar(campo, linha) {
   }
 }
 
-// Largura de cada coluna em %, por peso: o nome (1ª coluna) vale 2, Sim/Não vale menos.
-// Assim as colunas sempre cabem; texto longo vira "…" com o conteúdo completo no tooltip.
-const PESOS = { simnao: 0.7, data: 0.9, opcoes: 0.9 }
+// Largura de cada coluna em %, por peso: o campo que identifica o registro (nome) vale 2,
+// Sim/Não e números valem menos. Assim as colunas sempre cabem; texto longo vira "…" com tooltip.
+const PESOS = { simnao: 0.7, inteiro: 0.7, data: 0.9, opcoes: 0.9 }
+const CENTRALIZADOS = ['simnao', 'inteiro']
 
 // Colunas do grid geradas a partir da definição do cadastro (só os campos marcados para o grid).
 const colunas = computed(() => {
-  const campos = (atual.value?.campos ?? []).filter((c) => c.grid)
-  const pesos = campos.map((c, i) => PESOS[c.tipo] ?? (i === 0 ? 2 : 1))
+  let campos = (atual.value?.campos ?? []).filter((c) => c.grid)
+  const principal = atual.value?.campoRotulo ?? campos[0]?.nome
+  if (ui.ehMovel) {
+    // Principal primeiro, depois as demais na ordem do cadastro.
+    campos = [...campos.filter((c) => c.nome === principal), ...campos.filter((c) => c.nome !== principal)].slice(0, COLUNAS_MOVEL)
+  }
+  const pesos = campos.map((c) => (c.nome === principal ? 2 : PESOS[c.tipo] ?? 1))
   const total = pesos.reduce((a, b) => a + b, 0)
 
-  return campos.map((c, i) => ({
-    field: c.nome,
-    headerText: c.rotulo,
-    valueAccessor: (_campo, linha) => formatar(c, linha),
-    width: `${((pesos[i] / total) * 100).toFixed(2)}%`,
-    clipMode: 'EllipsisWithTooltip',
-    textAlign: c.tipo === 'simnao' ? 'Center' : 'Left',
-  }))
+  return campos.map((c, i) => {
+    const alinhamento = CENTRALIZADOS.includes(c.tipo) ? 'Center' : 'Left'
+    return {
+      field: c.nome,
+      headerText: c.rotulo,
+      valueAccessor: (_campo, linha) => formatar(c, linha),
+      width: `${((pesos[i] / total) * 100).toFixed(2)}%`,
+      clipMode: 'EllipsisWithTooltip',
+      textAlign: alinhamento,
+      headerTextAlign: alinhamento,
+    }
+  })
 })
 
 function trocarCadastro(chave) {
@@ -201,7 +216,7 @@ async function confirmarExclusao() {
         <div class="barra">
           <h2 class="subtitulo">{{ atual.titulo }}</h2>
           <div class="botoes">
-            <ejs-button is-primary @click="abrirForm()">
+            <ejs-button :is-primary="true" @click="abrirForm()">
               <span class="material-icons" aria-hidden="true">add</span> Inserir
             </ejs-button>
             <ejs-button :disabled="!selecionado" title="Selecione uma linha para editar" @click="editarSelecionado">
@@ -220,7 +235,7 @@ async function confirmarExclusao() {
         <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
 
         <ejs-grid
-          :key="chaveAtual"
+          :key="`${chaveAtual}-${ui.ehMovel}`"
           ref="grid"
           :dataSource="linhas"
           :columns="colunas"
@@ -234,7 +249,11 @@ async function confirmarExclusao() {
           @rowDeselected="aoDesselecionar"
           @recordDoubleClick="(args) => abrirForm(args.rowData)"
         />
-        <p class="dica">{{ carregando ? 'Carregando...' : 'Dê um duplo clique em uma linha para editar.' }}</p>
+        <p class="dica">
+          {{ carregando ? 'Carregando...' : ui.ehMovel
+            ? 'Toque duas vezes em uma linha para ver e editar todos os campos.'
+            : 'Dê um duplo clique em uma linha para editar.' }}
+        </p>
       </div>
     </div>
 
@@ -305,7 +324,7 @@ async function confirmarExclusao() {
 
         <div class="acoes">
           <ejs-button type="button" @click="dlgForm?.hide()">Cancelar</ejs-button>
-          <ejs-button type="submit" is-primary :disabled="enviando">{{ enviando ? 'Salvando...' : 'Salvar' }}</ejs-button>
+          <ejs-button type="submit" :is-primary="true" :disabled="enviando">{{ enviando ? 'Salvando...' : 'Salvar' }}</ejs-button>
         </div>
       </form>
     </ejs-dialog>

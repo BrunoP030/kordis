@@ -72,7 +72,23 @@ const PROCEDIMENTOS = [
   'Mamoplastia',
   'Osteossíntese',
 ]
-const PACIENTES = ['M.S.', 'J.F.', 'A.R.', 'Prontuário 1024', 'Prontuário 1087']
+// Pacientes ativos ou internados do cadastro. LGPD: a lista mostra o nome só para escolher;
+// a agenda grava e exibe apenas o identificador (iniciais + nº do prontuário).
+const pacientesAtivos = ref([])
+async function carregarPacientes() {
+  try {
+    pacientesAtivos.value = await opcoesService.pacientes('', { ativos: true })
+  } catch {
+    erros.geral = 'Não foi possível carregar a lista de pacientes.'
+  }
+}
+const pacientesOpcoes = computed(() => {
+  const lista = pacientesAtivos.value.map((p) => ({ Valor: p.Identificador, Texto: `${p.Nome} — ${p.Identificador}` }))
+  // Cirurgia antiga com paciente fora da lista (ex.: "A.R."): mantém o valor para não perdê-lo na edição.
+  const atual = form.paciente
+  if (atual && !lista.some((p) => p.Valor === atual)) lista.unshift({ Valor: atual, Texto: atual })
+  return lista
+})
 const CIRURGIOES = ['Dra. Helena', 'Dr. Rafael Costa', 'Dra. Camila Nogueira', 'Dr. André Lima']
 const ANESTESISTAS = ['Dr. Marcelo Tavares', 'Dra. Paula Mendes', 'Dr. Eduardo Ribeiro']
 const EQUIPE_APOIO = [
@@ -92,6 +108,11 @@ const EQUIPAMENTOS = [
 const equipeApoioOpcoes = computed(() => [
   ...EQUIPE_APOIO,
   ...(form.equipe_apoio ?? []).filter((pessoa) => !EQUIPE_APOIO.includes(pessoa)),
+])
+// Materiais: vários por cirurgia (gravados separados por vírgula); os digitados também entram na lista.
+const equipamentosOpcoes = computed(() => [
+  ...EQUIPAMENTOS,
+  ...(form.equipamentos ?? []).filter((item) => !EQUIPAMENTOS.includes(item)),
 ])
 const rotulo = (lista, valor) => lista.find((i) => i.valor === valor)?.texto ?? '—'
 const camposLista = { text: 'texto', value: 'valor' }
@@ -206,7 +227,7 @@ function novoForm() {
     anestesia: null,
     anestesista: '',
     equipe_apoio: [],
-    equipamentos: '',
+    equipamentos: [],
     reserva_uti: false,
     reserva_sangue: false,
     observacoes: '',
@@ -234,7 +255,7 @@ function abrirFormulario(cirurgia = null, sugestao = {}) {
       equipe_apoio: cirurgia.EquipeApoio
         ? cirurgia.EquipeApoio.split(',').map((pessoa) => pessoa.trim()).filter(Boolean)
         : [],
-      equipamentos: cirurgia.Equipamentos ?? '',
+      equipamentos: listaDe(cirurgia.Equipamentos),
       reserva_uti: cirurgia.ReservaUti,
       reserva_sangue: cirurgia.ReservaSangue,
       observacoes: cirurgia.Observacoes ?? '',
@@ -251,6 +272,7 @@ function abrirFormulario(cirurgia = null, sugestao = {}) {
   }
   limpar(form)
   Object.assign(form, base)
+  carregarPacientes() // lista atualizada a cada abertura (altas e novas internações refletem na hora)
   dlgDetalhes.value?.hide()
   dlgForm.value?.show()
 }
@@ -261,7 +283,7 @@ function validar() {
   if (!form.surgical_room_id) erros.surgical_room_id = 'Selecione a sala.'
   if (!form.procedimento.trim()) erros.procedimento = 'Informe o procedimento.'
   if (!form.cirurgiao.trim()) erros.cirurgiao = 'Informe o cirurgião.'
-  if (!form.paciente.trim()) erros.paciente = 'Informe as iniciais ou o nº do prontuário do paciente.'
+  if (!(form.paciente ?? '').trim()) erros.paciente = 'Selecione o paciente.'
   else if (form.paciente.length > 30) erros.paciente = 'Use apenas iniciais ou nº do prontuário (máx. 30 caracteres).'
   if (!form.data) erros.data = 'Informe a data.'
   if (!form.inicio) erros.inicio = 'Informe o horário de início.'
@@ -280,13 +302,13 @@ async function salvar() {
     surgical_room_id: form.surgical_room_id,
     procedimento: form.procedimento.trim(),
     cirurgiao: form.cirurgiao.trim(),
-    paciente: form.paciente.trim(),
+    paciente: (form.paciente ?? '').trim(),
     tipo: form.tipo,
     porte: form.porte,
     anestesia: form.anestesia,
     anestesista: texto(form.anestesista),
     equipe_apoio: form.equipe_apoio.length ? form.equipe_apoio.join(', ') : null,
-    equipamentos: texto(form.equipamentos),
+    equipamentos: form.equipamentos?.length ? form.equipamentos.join(', ') : null,
     reserva_uti: form.reserva_uti,
     reserva_sangue: form.reserva_sangue,
     observacoes: texto(form.observacoes),
@@ -399,7 +421,7 @@ async function trocarSala(sala) {
         </ejs-button>
         <ejs-button
           v-if="podeGerenciar"
-          is-primary
+          :is-primary="true"
           :disabled="!salas.length"
           :title="salas.length ? 'Agendar uma nova cirurgia' : 'Cadastre uma sala antes de agendar'"
           @click="abrirFormulario()"
@@ -425,14 +447,15 @@ async function trocarSala(sala) {
     <div class="barra-agenda">
       <div class="navegacao">
         <ejs-button title="Dia anterior" aria-label="Dia anterior" @click="mudarDia(-1)"><span class="material-icons">chevron_left</span></ejs-button>
-        <ejs-datepicker
-          class="seletor-data"
-          width="185px"
-          :value="dataSelecionada"
-          format="dd/MM/yyyy"
-          :showClearButton="false"
-          @change="(e) => definirData(e.value)"
-        />
+        <!-- A largura fica no contêiner: no próprio componente ela ia para o <input> e o ícone transbordava. -->
+        <div class="seletor-data">
+          <ejs-datepicker
+            :value="dataSelecionada"
+            format="dd/MM/yyyy"
+            :showClearButton="false"
+            @change="(e) => definirData(e.value)"
+          />
+        </div>
         <ejs-button title="Próximo dia" aria-label="Próximo dia" @click="mudarDia(1)"><span class="material-icons">chevron_right</span></ejs-button>
         <ejs-button :disabled="ehHoje" @click="irParaHoje">Hoje</ejs-button>
         <span class="data-extenso">{{ dataFormatada }}</span>
@@ -453,7 +476,7 @@ async function trocarSala(sala) {
       <h2>Nenhuma sala cirúrgica cadastrada</h2>
       <p v-if="podeGerenciar">Cadastre as salas do centro cirúrgico para começar a agendar cirurgias.</p>
       <p v-else>Peça a um responsável pelo centro cirúrgico para cadastrar as salas.</p>
-      <ejs-button v-if="podeGerenciar" is-primary @click="abrirSalas">Cadastrar salas</ejs-button>
+      <ejs-button v-if="podeGerenciar" :is-primary="true" @click="abrirSalas">Cadastrar salas</ejs-button>
     </div>
 
     <template v-else>
@@ -556,14 +579,19 @@ async function trocarSala(sala) {
             <span v-if="erros.procedimento" class="campo-erro">{{ erros.procedimento }}</span>
           </label>
           <div class="linha">
-            <label class="campo">Paciente (iniciais ou nº do prontuário) *
+            <label class="campo">Paciente *
               <ejs-combobox
                 v-model="form.paciente"
-                :dataSource="PACIENTES"
+                :dataSource="pacientesOpcoes"
+                :fields="{ text: 'Texto', value: 'Valor' }"
                 :allowFiltering="true"
-                placeholder="Selecione ou digite as iniciais ou nº do prontuário"
+                :allowCustom="false"
+                filterType="Contains"
+                popupWidth="340px"
+                placeholder="Busque pelo nome do paciente"
+                noRecordsTemplate="Nenhum paciente ativo ou internado"
               />
-              <span class="campo-ajuda">LGPD: nunca informe o nome completo.</span>
+              <span class="campo-ajuda">Só pacientes ativos ou internados. LGPD: a agenda mostra apenas as iniciais e o nº do prontuário.</span>
               <span v-if="erros.paciente" class="campo-erro">{{ erros.paciente }}</span>
             </label>
             <label class="campo">Porte
@@ -638,12 +666,17 @@ async function trocarSala(sala) {
         <fieldset class="grupo">
           <legend>Preparo e recursos</legend>
           <label class="campo">Materiais e equipamentos especiais (OPME)
-            <ejs-combobox
+            <ejs-multiselect
               v-model="form.equipamentos"
-              :dataSource="EQUIPAMENTOS"
+              :dataSource="equipamentosOpcoes"
+              mode="Box"
               :allowFiltering="true"
-              placeholder="Selecione ou digite o material ou equipamento"
+              :allowCustomValue="true"
+              :closePopupOnSelect="false"
+              :showDropDownIcon="true"
+              placeholder="Selecione um ou mais (ou digite um novo)"
             />
+            <span class="campo-ajuda">Pode selecionar vários. Para incluir um item que não está na lista, digite e tecle Enter.</span>
           </label>
           <div class="linha opcoes">
             <label class="opcao"><input v-model="form.reserva_uti" type="checkbox" /> Reservar leito de UTI no pós-operatório</label>
@@ -656,7 +689,7 @@ async function trocarSala(sala) {
 
         <div class="acoes">
           <ejs-button type="button" @click="dlgForm?.hide()">Cancelar</ejs-button>
-          <ejs-button type="submit" is-primary :disabled="enviando">
+          <ejs-button type="submit" :is-primary="true" :disabled="enviando">
             {{ enviando ? 'Salvando...' : editandoId ? 'Salvar alterações' : 'Agendar cirurgia' }}
           </ejs-button>
         </div>
@@ -673,7 +706,9 @@ async function trocarSala(sala) {
       :showCloseIcon="true"
       :closeOnEscape="true"
     >
-      <div v-if="detalhe" class="detalhe">
+      <!-- Sem v-if na raiz: o diálogo precisa nascer com conteúdo para ter o espaçamento interno. -->
+      <div class="detalhe">
+        <template v-if="detalhe">
         <!-- Faixa de destaque, na cor do status -->
         <section class="detalhe-hero" :class="`status-${detalhe.Status}`">
           <div class="detalhe-topo">
@@ -750,15 +785,16 @@ async function trocarSala(sala) {
           <template v-if="emAgendamento">
             <ejs-button class="e-danger e-outline" :disabled="acaoEmCurso" @click="cancelando = true">Cancelar cirurgia</ejs-button>
             <ejs-button :disabled="acaoEmCurso" @click="abrirFormulario(detalhe)">Editar</ejs-button>
-            <ejs-button is-primary :disabled="acaoEmCurso" @click="rodarAcao('iniciar')">Iniciar cirurgia</ejs-button>
+            <ejs-button :is-primary="true" :disabled="acaoEmCurso" @click="rodarAcao('iniciar')">Iniciar cirurgia</ejs-button>
           </template>
-          <ejs-button v-else-if="detalhe.Status === 'em_andamento'" is-primary :disabled="acaoEmCurso" @click="rodarAcao('finalizar')">
+          <ejs-button v-else-if="detalhe.Status === 'em_andamento'" :is-primary="true" :disabled="acaoEmCurso" @click="rodarAcao('finalizar')">
             Finalizar cirurgia
           </ejs-button>
-          <ejs-button v-else-if="detalhe.Status === 'limpeza'" is-primary :disabled="acaoEmCurso" @click="rodarAcao('liberar-sala')">
+          <ejs-button v-else-if="detalhe.Status === 'limpeza'" :is-primary="true" :disabled="acaoEmCurso" @click="rodarAcao('liberar-sala')">
             Liberar sala (limpeza concluída)
           </ejs-button>
         </div>
+        </template>
       </div>
     </ejs-dialog>
 
@@ -790,7 +826,7 @@ async function trocarSala(sala) {
             <span v-if="errosSala.especialidade_id" class="campo-erro">{{ errosSala.especialidade_id }}</span>
           </label>
         </div>
-        <div class="acoes"><ejs-button type="submit" is-primary>Adicionar sala</ejs-button></div>
+        <div class="acoes"><ejs-button type="submit" :is-primary="true">Adicionar sala</ejs-button></div>
       </form>
 
       <ul class="lista-salas">
@@ -829,9 +865,13 @@ async function trocarSala(sala) {
 }
 .kpi {
   --kpi-cor: var(--kordis-navy-800);
-  display: flex;
+  /* Ícone + número na 1ª linha, rótulo na largura toda abaixo: números alinhados entre os cards. */
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  align-content: start;
+  column-gap: 12px;
+  row-gap: 8px;
   padding: 12px 14px;
   background: #fff;
   border: 1px solid var(--kordis-border);
@@ -850,9 +890,10 @@ async function trocarSala(sala) {
   background: color-mix(in srgb, var(--kpi-cor) 12%, #fff);
   border-radius: 10px;
 }
-.kpi-texto { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.kpi-texto { display: contents; }
 .kpi-valor { font-size: 24px; font-weight: 700; color: var(--kordis-navy-900); line-height: 1.1; }
-.kpi-rotulo { font-size: 12px; color: var(--kordis-text-secondary); }
+.kpi-rotulo { grid-column: 1 / -1; font-size: 12px; line-height: 1.3; color: var(--kordis-text-secondary); }
+.kpi .barra { grid-column: 1 / -1; margin-top: 0; }
 .kpi-andamento { --kpi-cor: #10b981; }
 .kpi-agendado { --kpi-cor: #3b82f6; }
 .kpi-atrasado, .kpi-urgente { --kpi-cor: #ef4444; }
@@ -1013,7 +1054,74 @@ async function trocarSala(sala) {
 .dados .largo { grid-column: 1 / -1; }
 .dados dt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--kordis-text-secondary); }
 .dados dd { margin: 0; font-size: 14px; color: var(--kordis-text-primary); white-space: pre-wrap; }
-.acoes-detalhe { padding-top: 4px; border-top: 1px solid var(--kordis-border); padding-top: 12px; }
+.acoes-detalhe { border-top: 1px solid var(--kordis-border); padding-top: 12px; }
+
+/* Detalhe: faixa de destaque (cor do status), dados com ícone e blocos de equipe/materiais */
+.detalhe-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border-left: 4px solid var(--kordis-navy-800);
+  background: var(--kordis-bg-sidebar);
+}
+.detalhe-hero.status-agendado { border-left-color: var(--kordis-status-agendado-dot); background: var(--kordis-status-agendado-bg); }
+.detalhe-hero.status-em_andamento { border-left-color: var(--kordis-status-andamento-dot); background: var(--kordis-status-andamento-bg); }
+.detalhe-hero.status-atrasado { border-left-color: var(--kordis-task-urgente); background: color-mix(in srgb, var(--kordis-task-urgente) 10%, var(--kordis-bg-page)); }
+.detalhe-hero.status-limpeza { border-left-color: var(--kordis-task-progresso); background: color-mix(in srgb, var(--kordis-task-progresso) 12%, var(--kordis-bg-page)); }
+.detalhe-hero .status-selo { display: inline-flex; align-items: center; gap: 4px; background: var(--kordis-bg-page); }
+.detalhe-hero .status-selo .material-icons { font-size: 16px; }
+.detalhe-horario { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 14px; color: var(--kordis-text-primary); }
+.detalhe-horario > .material-icons { font-size: 18px; color: var(--kordis-text-secondary); }
+.detalhe-duracao {
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  color: var(--kordis-text-secondary);
+  background: var(--kordis-bg-page);
+}
+.detalhe-sala { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--kordis-text-secondary); }
+.detalhe-sala .material-icons { font-size: 18px; }
+
+.dados .dado { flex-direction: row; align-items: flex-start; gap: 10px; }
+.dados .dado > .material-icons { margin-top: 2px; font-size: 20px; color: var(--kordis-navy-800); }
+
+.bloco { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--kordis-border); }
+.bloco-titulo { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 700; color: var(--kordis-navy-900); }
+.bloco-titulo .material-icons { font-size: 18px; color: var(--kordis-navy-800); }
+.bloco-texto { margin: 0; font-size: 14px; color: var(--kordis-text-primary); white-space: pre-wrap; }
+.bloco-alerta { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--kordis-danger) 40%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--kordis-danger) 8%, var(--kordis-bg-page)); }
+.bloco-alerta .bloco-titulo, .bloco-alerta .material-icons { color: var(--kordis-danger-text); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 4px;
+  font-size: 13px;
+  border: 1px solid var(--kordis-border);
+  border-radius: 999px;
+  background: var(--kordis-bg-page);
+}
+.chip-simples { padding: 4px 12px; }
+.chip-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 50%;
+  color: var(--kordis-text-on-navy);
+  background: var(--kordis-teal-500);
+}
+.chip-texto { display: flex; flex-direction: column; line-height: 1.2; }
+.chip-texto small { font-size: 11px; color: var(--kordis-text-secondary); }
 .cancelamento { display: flex; flex-direction: column; gap: 10px; }
 
 /* Salas */
@@ -1022,4 +1130,11 @@ async function trocarSala(sala) {
 .sala.inativa { opacity: 0.55; }
 .sala-esp { margin-left: 8px; font-size: 12px; color: var(--kordis-text-secondary); }
 .sala-vazia { padding: 12px 0; font-size: 13px; color: var(--kordis-text-secondary); }
+
+/* Telas estreitas: legenda quebra em linhas e os campos do formulário empilham. */
+@media (max-width: 768px) {
+  .legenda { flex-wrap: wrap; gap: 6px 14px; }
+  .legenda-item { white-space: nowrap; }
+  .linha { flex-direction: column; }
+}
 </style>

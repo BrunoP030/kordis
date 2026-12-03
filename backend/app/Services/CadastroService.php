@@ -41,6 +41,8 @@ class CadastroService
             'titulo' => $def['titulo'],
             'singular' => $def['singular'],
             'protegidos' => $def['protegidos'] ?? [],
+            // Campo que identifica o registro (ex.: nome): a tela dá a coluna mais larga a ele.
+            'campoRotulo' => $def['rotulo'] ?? null,
             'campos' => array_map(fn (array $c) => [
                 'nome' => $c['nome'],
                 'rotulo' => $c['rotulo'],
@@ -70,15 +72,30 @@ class CadastroService
     }
 
     /** Opções de um cadastro para combobox de FK: só os ativos (+ o valor atual, se informado). */
-    public function opcoes(string $chave, ?int $incluirId = null): array
+    /**
+     * @param string|null $origem/$campo cadastro e campo que pediram as opções: aplica o filtro extra
+     *                                   daquele campo (ex.: só pacientes com "Possui alergia" = Sim).
+     */
+    public function opcoes(string $chave, ?int $incluirId = null, ?string $origem = null, ?string $campo = null): array
     {
         $def = RegistroCadastros::obter($chave);
         $modelo = new $def['modelo'];
         $pk = $modelo->getKeyName();
+        $filtro = $this->filtroDoCampo($origem, $campo, $chave);
+
+        // (ativo = 1 E filtro do campo) OU é o valor atual do registro em edição.
+        $restringir = $def['ativo'] || $filtro;
 
         return $def['modelo']::query()
-            ->when($def['ativo'], fn ($q) => $q->where(fn ($q) => $q
-                ->where($def['ativo'], SimNao::SIM)
+            ->when($restringir, fn ($q) => $q->where(fn ($q) => $q
+                ->where(function ($q) use ($def, $filtro) {
+                    if ($def['ativo']) {
+                        $q->where($def['ativo'], SimNao::SIM);
+                    }
+                    foreach ($filtro as $coluna => $valor) {
+                        $q->where($coluna, $valor);
+                    }
+                })
                 ->when($incluirId, fn ($q) => $q->orWhere($pk, $incluirId))))
             ->orderBy($def['rotulo'])
             ->get([$pk, $def['rotulo']])
@@ -208,6 +225,11 @@ class CadastroService
         if ($campoComposto = collect($def['campos'])->firstWhere('unicoCom')) {
             $mensagens[$campoComposto['nome'] . '.unique'] = 'Esta combinação já está cadastrada.';
         }
+        foreach ($def['campos'] as $campo) {
+            if (! empty($campo['avisoFiltro'])) {
+                $mensagens[$campo['nome'] . '.exists'] = $campo['avisoFiltro'];
+            }
+        }
 
         $dados = Validator::make($entrada, $regras, $mensagens, $atributos)->validate();
 
@@ -231,11 +253,27 @@ class CadastroService
             $regra->whereNull($modelo->getDeletedAtColumn());
         }
         $mantendoValor = $valorAtual !== null && (string) $valorNovo === (string) $valorAtual;
-        if ($alvo['ativo'] && ! $mantendoValor) {
-            $regra->where($alvo['ativo'], SimNao::SIM);
+        if (! $mantendoValor) {
+            if ($alvo['ativo']) {
+                $regra->where($alvo['ativo'], SimNao::SIM);
+            }
+            foreach ($campo['filtro'] ?? [] as $coluna => $valor) {
+                $regra->where($coluna, $valor);
+            }
         }
 
         return $regra;
+    }
+
+    /** Filtro extra declarado no campo fk "$campo" do cadastro "$origem" (só se apontar para $recurso). */
+    private function filtroDoCampo(?string $origem, ?string $campo, string $recurso): array
+    {
+        if (! $origem || ! $campo || ! RegistroCadastros::existe($origem)) {
+            return [];
+        }
+        $def = collect(RegistroCadastros::obter($origem)['campos'])->firstWhere('nome', $campo);
+
+        return ($def && $def['tipo'] === 'fk' && $def['recurso'] === $recurso) ? ($def['filtro'] ?? []) : [];
     }
 
     /**

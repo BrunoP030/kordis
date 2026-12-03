@@ -53,6 +53,46 @@
   --kordis-topbar-height: 56px;
 }
 
+/*
+ * Marca Kordis sobre o tema Syncfusion "tailwind", cujo primário é roxo (#4f46e5) fixo no CSS.
+ * Botão primário e foco dos campos passam a usar o azul Kordis.
+ */
+.e-btn.e-primary,
+.e-css.e-btn.e-primary {
+  background: var(--kordis-navy-800);
+  border-color: var(--kordis-navy-800);
+  color: var(--kordis-text-on-navy);
+}
+.e-btn.e-primary:hover,
+.e-css.e-btn.e-primary:hover,
+.e-btn.e-primary:active,
+.e-css.e-btn.e-primary:active,
+.e-btn.e-primary.e-active,
+.e-css.e-btn.e-primary.e-active {
+  background: var(--kordis-navy-900);
+  border-color: var(--kordis-navy-900);
+}
+.e-btn.e-primary:focus,
+.e-css.e-btn.e-primary:focus {
+  background: var(--kordis-navy-900);
+  border-color: var(--kordis-navy-800);
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px var(--kordis-navy-800);
+}
+.e-btn.e-primary:disabled,
+.e-btn.e-primary.e-disabled,
+.e-css.e-btn.e-primary:disabled,
+.e-css.e-btn.e-primary.e-disabled {
+  background: color-mix(in srgb, var(--kordis-navy-800) 40%, #fff);
+  border-color: color-mix(in srgb, var(--kordis-navy-800) 40%, #fff);
+}
+.e-input-group.e-input-focus:not(.e-success):not(.e-warning):not(.e-error),
+.e-input-group.e-control-wrapper.e-input-focus:not(.e-success):not(.e-warning):not(.e-error),
+.e-float-input:not(.e-success):not(.e-warning):not(.e-error):not(.e-input-group).e-input-focus input,
+.e-float-input.e-control-wrapper:not(.e-success):not(.e-warning):not(.e-error):not(.e-input-group).e-input-focus input {
+  border-color: var(--kordis-navy-800) !important;
+  box-shadow: 0 0 0 1px var(--kordis-navy-800) !important;
+}
+
 * { box-sizing: border-box; }
 body {
   margin: 0;

@@ -22,6 +22,12 @@ const podeEditar = computed(() => auth.tem('tarefas.criar'))
 
 const kanban = ref(null)
 const cardSettings = { headerField: 'Id', template: 'cardTemplate' }
+
+// "1 item" / "4 itens" no cabeçalho de cada coluna.
+function rotuloContagem(status) {
+  const total = tarefas.value.filter((t) => t.Status === status).length
+  return `${total} ${total === 1 ? 'item' : 'itens'}`
+}
 const STATUS_TAREFA = [
   { valor: 'a_fazer', texto: 'Pendente' },
   { valor: 'em_andamento', texto: 'Em andamento' },
@@ -30,8 +36,8 @@ const STATUS_TAREFA = [
 // Badge de status no card (a cor da borda lateral vem do backend, por coluna).
 const BADGE_STATUS = {
   a_fazer: 'Pendente',
-  em_andamento: 'Em Andamento',
-  concluido: 'Concluído / OK',
+  em_andamento: 'Em andamento',
+  concluido: 'Concluído',
 }
 const ROTULO_PRIORIDADE = { critica: 'Crítica', alta: 'Alta', media: 'Média', baixa: 'Baixa' }
 
@@ -77,13 +83,23 @@ const aoClicarCard = (args) => {
 }
 
 // ---------- Modal "Nova Atividade" / "Editar Atividade" ----------
-// Prioridades, categorias, leitos e pacientes vêm dos cadastros do banco.
-const opcoes = reactive({ Prioridades: [], Categorias: [], Leitos: [], Pacientes: [] })
+// Prioridades, categorias, leitos, pacientes e funcionários (ativos) vêm dos cadastros do banco.
+const opcoes = reactive({ Prioridades: [], Categorias: [], Leitos: [], Pacientes: [], Funcionarios: [] })
+
+// Responsável: só funcionários ativos. Na edição, o responsável atual continua na lista mesmo se
+// tiver sido inativado depois (senão o campo ficaria em branco e a informação se perderia).
+const responsavelAtual = ref(null)
+const funcionariosDoForm = computed(() => {
+  const atual = responsavelAtual.value
+  if (!atual || opcoes.Funcionarios.some((f) => f.Id === atual.Id)) return opcoes.Funcionarios
+  return [...opcoes.Funcionarios, { Id: atual.Id, Rotulo: `${atual.Nome} (inativo)` }]
+})
 const idPorNome = (lista, nome) => lista.find((o) => o.Nome === nome)?.Id ?? lista[0]?.Id ?? null
 
 async function carregarOpcoes() {
   try {
-    const [cadastros, pacientes] = await Promise.all([opcoesService.cadastros(), opcoesService.pacientes()])
+    // recarregar: um funcionário ativado/inativado no Cadastro já reflete na próxima abertura do formulário.
+    const [cadastros, pacientes] = await Promise.all([opcoesService.cadastros({ recarregar: true }), opcoesService.pacientes()])
     Object.assign(opcoes, cadastros, { Pacientes: pacientes })
   } catch {
     erros.geral = 'Não foi possível carregar as opções do formulário.'
@@ -108,6 +124,7 @@ function formDe(card) {
       categoria_id: idPorNome(opcoes.Categorias, 'Geral'),
       leito_id: null,
       paciente_id: null,
+      responsavel_id: null,
     }
   }
   return {
@@ -118,6 +135,7 @@ function formDe(card) {
     categoria_id: card.CategoriaId,
     leito_id: card.LeitoId ?? null,
     paciente_id: card.PacienteId ?? null,
+    responsavel_id: card.ResponsavelId ?? null,
   }
 }
 
@@ -125,6 +143,7 @@ function formDe(card) {
 async function abrirModal(card = null) {
   limparErros()
   editandoId.value = card?.Id ?? null
+  responsavelAtual.value = card?.ResponsavelId ? { Id: card.ResponsavelId, Nome: card.Responsavel } : null
   Object.assign(form, formDe(card))
   dialogo.value?.show()
   // As listas podem chegar depois do modal aberto: o formulário só é recomposto se ainda estiver novo.
@@ -149,6 +168,7 @@ async function salvar() {
     categoria_id: form.categoria_id,
     leito_id: form.leito_id || null,
     paciente_id: form.paciente_id || null,
+    responsavel_id: form.responsavel_id || null,
   }
   const resultado = editandoId.value ? await editarTarefa(editandoId.value, dados) : await criarTarefa(dados)
   enviando.value = false
@@ -165,7 +185,7 @@ async function salvar() {
   <section class="dashboard">
     <header class="cabecalho">
       <h1 class="titulo">Fluxo de Atividades da Enfermagem</h1>
-      <ejs-button v-if="podeEditar" is-primary title="Criar uma nova atividade" @click="abrirModal()">
+      <ejs-button v-if="podeEditar" :is-primary="true" title="Criar uma nova atividade" @click="abrirModal()">
         <span class="material-icons">add</span> Nova Atividade
       </ejs-button>
     </header>
@@ -173,6 +193,8 @@ async function salvar() {
     <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
     <p v-if="carregando" class="carregando">Carregando atividades...</p>
 
+    <!-- Em telas estreitas o quadro rola na horizontal em vez de espremer as colunas. -->
+    <div class="quadro">
     <ejs-kanban
       ref="kanban"
       keyField="Status"
@@ -186,10 +208,18 @@ async function salvar() {
     >
       <e-columns>
         <!-- headerText é só o rótulo; o keyField continua "a_fazer" para casar com o banco. -->
-        <e-column headerText="Pendente" keyField="a_fazer" />
-        <e-column headerText="Em Andamento" keyField="em_andamento" />
-        <e-column headerText="Concluído" keyField="concluido" />
+        <!-- Contagem própria: a do Kanban só tem a forma "itens" (gerava "1 itens"). -->
+        <e-column headerText="Pendente" keyField="a_fazer" :showItemCount="false" template="cabecalhoColuna" />
+        <e-column headerText="Em andamento" keyField="em_andamento" :showItemCount="false" template="cabecalhoColuna" />
+        <e-column headerText="Concluído" keyField="concluido" :showItemCount="false" template="cabecalhoColuna" />
       </e-columns>
+
+      <template v-slot:cabecalhoColuna="{ data }">
+        <div class="coluna-cabecalho">
+          <span class="coluna-titulo">{{ data.headerText }}</span>
+          <span class="coluna-contagem">{{ rotuloContagem(data.keyField) }}</span>
+        </div>
+      </template>
 
       <template v-slot:cardTemplate="{ data }">
         <article
@@ -235,6 +265,7 @@ async function salvar() {
         </article>
       </template>
     </ejs-kanban>
+    </div>
 
     <ejs-dialog
       v-if="podeEditar"
@@ -287,31 +318,59 @@ async function salvar() {
           </label>
         </div>
 
-        <label class="campo">Paciente
-          <ejs-dropdownlist
-            v-model="form.paciente_id"
-            :dataSource="opcoes.Pacientes"
-            :fields="{ text: 'Nome', value: 'Id' }"
-            :allowFiltering="true"
-            filterType="Contains"
-            :showClearButton="true"
-            placeholder="Nenhum"
-          />
-          <span v-if="erros.paciente_id" class="campo-erro">{{ erros.paciente_id }}</span>
-        </label>
+        <div class="linha">
+          <label class="campo">Paciente
+            <ejs-dropdownlist
+              v-model="form.paciente_id"
+              :dataSource="opcoes.Pacientes"
+              :fields="{ text: 'Nome', value: 'Id' }"
+              :allowFiltering="true"
+              filterType="Contains"
+              :showClearButton="true"
+              placeholder="Nenhum"
+            />
+            <span v-if="erros.paciente_id" class="campo-erro">{{ erros.paciente_id }}</span>
+          </label>
+          <label class="campo">Responsável
+            <ejs-dropdownlist
+              v-model="form.responsavel_id"
+              :dataSource="funcionariosDoForm"
+              :fields="{ text: 'Rotulo', value: 'Id' }"
+              :allowFiltering="true"
+              filterType="Contains"
+              :showClearButton="true"
+              placeholder="Sem responsável"
+              popupWidth="320px"
+            />
+            <span v-if="erros.responsavel_id" class="campo-erro">{{ erros.responsavel_id }}</span>
+          </label>
+        </div>
 
         <div class="acoes">
           <ejs-button type="button" @click="dialogo?.hide()">Cancelar</ejs-button>
-          <ejs-button type="submit" is-primary :disabled="enviando">
+          <ejs-button type="submit" :is-primary="true" :disabled="enviando">
             {{ enviando ? 'Salvando...' : editandoId ? 'Salvar alterações' : 'Criar atividade' }}
           </ejs-button>
         </div>
       </form>
     </ejs-dialog>
+
   </section>
 </template>
 
 <style scoped>
+.quadro { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+@media (max-width: 768px) {
+  /* ~260px por coluna: o usuário desliza para ver as outras colunas. */
+  .quadro :deep(.e-kanban) { min-width: 800px; }
+  .cabecalho { flex-wrap: wrap; }
+  .linha { flex-direction: column; }
+}
+
+.coluna-cabecalho { display: flex; align-items: baseline; gap: 6px; }
+.coluna-titulo { font-size: 14px; font-weight: 600; color: var(--kordis-text-primary); }
+.coluna-contagem { font-size: 12px; color: var(--kordis-text-secondary); }
+
 .cabecalho {
   display: flex;
   align-items: center;

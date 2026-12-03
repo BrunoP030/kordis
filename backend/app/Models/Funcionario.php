@@ -13,7 +13,7 @@ class Funcionario extends Model
 
     protected $fillable = [
         'nome_completo', 'cpf', 'rg', 'data_nascimento', 'sexo', 'telefone', 'email',
-        'endereco', 'cargo_id', 'registro_profissional', 'data_admissao', 'ativo',
+        'endereco', 'cargo_id', 'especialidade_id', 'registro_profissional', 'data_admissao', 'ativo',
     ];
 
     protected function casts(): array
@@ -24,6 +24,11 @@ class Funcionario extends Model
     public function cargo()
     {
         return $this->belongsTo(Cargo::class, 'cargo_id', 'cargo_id');
+    }
+
+    public function especialidade()
+    {
+        return $this->belongsTo(Especialidade::class, 'especialidade_id');
     }
 
     public function usuario()

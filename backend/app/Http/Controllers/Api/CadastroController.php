@@ -26,7 +26,13 @@ class CadastroController extends Controller
     {
         $incluir = $request->integer('incluir') ?: null;
 
-        return response()->json($this->service->opcoes($recurso, $incluir));
+        // origem + campo: aplica o filtro extra do campo que pediu as opções (ver RegistroCadastros).
+        return response()->json($this->service->opcoes(
+            $recurso,
+            $incluir,
+            $request->query('origem'),
+            $request->query('campo'),
+        ));
     }
 
     public function store(Request $request, string $recurso): JsonResponse

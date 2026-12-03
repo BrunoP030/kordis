@@ -1,9 +1,9 @@
 import api from './api'
 
 export default {
-  // atualizar = true ignora o cache do backend (botão "Atualizar Análise").
-  async status({ atualizar = false } = {}) {
-    const { data } = await api.get('/sair/status', { params: atualizar ? { atualizar: 1 } : {} })
+  // Análise atual da S.A.I.R. (o backend reaproveita a resposta enquanto a situação não muda).
+  async status() {
+    const { data } = await api.get('/sair/status')
     return data
   },
 }
