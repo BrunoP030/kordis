@@ -40,9 +40,39 @@ const contagem = computed(() => ({
   todos: leitosBuscados.value.length,
   ...Object.fromEntries(Object.keys(STATUS).map((s) => [s, leitosBuscados.value.filter((l) => l.Status === s).length])),
 }))
-const leitosFiltrados = computed(() =>
-  filtro.value === 'todos' ? leitosBuscados.value : leitosBuscados.value.filter((l) => l.Status === filtro.value)
-)
+const comCirurgia = computed(() => leitosBuscados.value.filter((l) => l.Cirurgia).length)
+const leitosFiltrados = computed(() => {
+  if (filtro.value === 'todos') return leitosBuscados.value
+  if (filtro.value === 'cirurgia') return leitosBuscados.value.filter((l) => l.Cirurgia)
+  return leitosBuscados.value.filter((l) => l.Status === filtro.value)
+})
+
+// ---------- Ligação com o Centro Cirúrgico ----------
+const hora = (iso) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+
+// Como a cirurgia aparece no card: paciente em cirurgia (origem) ou leito reservado para o pós-operatório (destino).
+function infoCirurgia(leito) {
+  const c = leito.Cirurgia
+  if (!c) return null
+  const sala = c.Sala ? ` · ${c.Sala}` : ''
+  if (c.Papel === 'origem') {
+    if (c.Estado === 'em_andamento') {
+      return { tom: 'andamento', icone: 'local_hospital', titulo: 'Paciente em cirurgia', detalhe: `Saiu do leito${sala}${c.OutroLeito ? ` · volta para o ${c.OutroLeito}` : ' · retorna a este leito'}` }
+    }
+    return {
+      tom: c.Estado === 'atrasado' ? 'atrasada' : 'agendada',
+      icone: 'event',
+      titulo: c.Estado === 'atrasado' ? `Cirurgia atrasada (prevista ${hora(c.Inicio)})` : `Vai para cirurgia às ${hora(c.Inicio)}`,
+      detalhe: `${c.Sala ?? 'Centro Cirúrgico'}${c.OutroLeito ? ` · depois segue para o ${c.OutroLeito}` : ' · retorna a este leito'}`,
+    }
+  }
+  return {
+    tom: c.Estado === 'em_andamento' ? 'andamento' : 'reserva',
+    icone: 'bookmark',
+    titulo: c.Estado === 'em_andamento' ? 'Aguardando paciente da cirurgia' : `Reservado para pós-operatório (${hora(c.Inicio)})`,
+    detalhe: `${c.OutroLeito ? `Vem do ${c.OutroLeito}` : 'Centro Cirúrgico'}${sala}`,
+  }
+}
 
 // Agrupa por Andar › Setor (cadastrados em Cadastro); leitos sem setor ficam num grupo à parte.
 const grupos = computed(() => {
@@ -192,6 +222,14 @@ async function salvar() {
         >
           <span class="bolinha" aria-hidden="true"></span>{{ info.plural }} <span class="contagem">{{ contagem[chave] }}</span>
         </button>
+        <button
+          class="filtro filtro-cirurgia"
+          :class="{ ativo: filtro === 'cirurgia' }"
+          type="button"
+          @click="filtro = 'cirurgia'"
+        >
+          <span class="bolinha" aria-hidden="true"></span>Cirurgia <span class="contagem">{{ comCirurgia }}</span>
+        </button>
       </div>
     </div>
 
@@ -203,7 +241,7 @@ async function salvar() {
     <section v-for="grupo in grupos" :key="grupo.chave" class="grupo">
       <h2 class="grupo-titulo">{{ grupo.titulo }} <span class="contagem">{{ grupo.leitos.length }}</span></h2>
       <div class="grade">
-        <article v-for="leito in grupo.leitos" :key="leito.Id" class="leito" :class="`leito-${leito.Status}`">
+        <article v-for="leito in grupo.leitos" :key="leito.Id" class="leito" :class="[`leito-${leito.Status}`, { 'leito-cirurgia': leito.Cirurgia }]">
           <header class="leito-cabecalho">
             <div class="leito-id">
               <strong class="leito-codigo">{{ leito.Codigo }}</strong>
@@ -228,6 +266,14 @@ async function salvar() {
               <p v-if="leito.Responsavel" class="leito-linha"><span class="material-icons" aria-hidden="true">person</span>Registrado por {{ leito.Responsavel }}</p>
             </template>
             <p v-else class="leito-paciente leito-paciente--vazio"><span class="material-icons" aria-hidden="true">check_circle</span>Disponível para admissão</p>
+          </div>
+
+          <div v-if="infoCirurgia(leito)" class="leito-cirurgia-faixa" :class="`cirurgia-${infoCirurgia(leito).tom}`" role="status">
+            <span class="material-icons" aria-hidden="true">{{ infoCirurgia(leito).icone }}</span>
+            <div>
+              <strong>{{ infoCirurgia(leito).titulo }}</strong>
+              <span>{{ infoCirurgia(leito).detalhe }}</span>
+            </div>
           </div>
 
           <footer class="leito-rodape">
@@ -375,6 +421,7 @@ async function salvar() {
 .filtro-disponivel .bolinha { background: var(--kordis-task-concluido); }
 .filtro-ocupado .bolinha { background: var(--kordis-status-agendado-dot); }
 .filtro-limpeza .bolinha { background: var(--kordis-task-progresso); }
+.filtro-cirurgia .bolinha { background: #8b5cf6; }
 
 /* Grade de cards */
 .grupo { margin-bottom: 28px; }
@@ -464,6 +511,27 @@ async function salvar() {
 .leito-acao:hover { background: #dbeafe; }
 .leito-acao:focus-visible { outline: 2px solid var(--kordis-navy-800); outline-offset: 2px; }
 .leito-acao .material-icons { font-size: 16px; }
+
+/* Ligação com o Centro Cirúrgico */
+.leito-cirurgia-faixa {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--faixa-texto);
+  background: var(--faixa-fundo);
+  border-left: 4px solid var(--faixa-cor);
+  border-radius: 6px;
+}
+.leito-cirurgia-faixa > .material-icons { flex: none; font-size: 18px; color: var(--faixa-cor); }
+.leito-cirurgia-faixa div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.leito-cirurgia-faixa strong { font-size: 12.5px; }
+.cirurgia-andamento { --faixa-cor: #7c3aed; --faixa-fundo: #ede9fe; --faixa-texto: #5b21b6; }
+.cirurgia-agendada { --faixa-cor: #2563eb; --faixa-fundo: #eff6ff; --faixa-texto: #1e40af; }
+.cirurgia-reserva { --faixa-cor: #0d9488; --faixa-fundo: #ccfbf1; --faixa-texto: #115e59; }
+.cirurgia-atrasada { --faixa-cor: #dc2626; --faixa-fundo: #fee2e2; --faixa-texto: #991b1b; }
+.leito-cirurgia { box-shadow: 0 0 0 2px rgb(139 92 246 / 25%), 0 6px 16px rgb(15 23 42 / 5%); }
 
 /* Modal */
 .formulario { display: flex; flex-direction: column; gap: 12px; }

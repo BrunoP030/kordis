@@ -11,6 +11,7 @@ use App\Models\Patient;
 use App\Models\Prioridade;
 use App\Models\TipoProntuario;
 use App\Models\User;
+use App\Support\Identificador;
 use App\Support\SimNao;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,7 +29,16 @@ class OpcoesController extends Controller
             'Especialidades' => Especialidade::where('ativo', SimNao::SIM)->orderBy('nome')->get()->map($opcao),
             'TiposProntuario' => TipoProntuario::where('status', SimNao::SIM)->orderBy('id')->get()->map($opcao),
             'Medicos' => User::role('medico')->where('ativo', SimNao::SIM)->orderBy('name')->get()->map(fn (User $u) => ['Id' => $u->id, 'Nome' => $u->name]),
-            'Leitos' => Bed::orderBy('codigo')->get()->map(fn (Bed $l) => ['Id' => $l->id, 'Nome' => $l->codigo, 'Status' => $l->status]),
+            'Leitos' => Bed::with(['sector', 'paciente'])->orderBy('codigo')->get()->map(fn (Bed $l) => [
+                'Id' => $l->id,
+                'Nome' => $l->codigo,
+                'Status' => $l->status,
+                'Setor' => $l->sector?->nome,
+                // Só o identificador reduzido (LGPD) — a agenda cirúrgica é vista por vários perfis.
+                'PacienteIdentificador' => $l->status === 'ocupado' && $l->paciente_id && $l->paciente
+                    ? Identificador::paciente($l->paciente)
+                    : null,
+            ]),
             // Responsável das atividades: funcionários ativos (1 = Sim), com o cargo para diferenciar homônimos.
             'Funcionarios' => Funcionario::with('cargo')->where('ativo', SimNao::SIM)->orderBy('nome_completo')->get()
                 ->map(fn (Funcionario $f) => [
@@ -66,19 +76,7 @@ class OpcoesController extends Controller
             'Id' => $p->id,
             'Nome' => $p->nome_completo,
             // LGPD: a agenda cirúrgica (vista por vários perfis) guarda só este identificador, nunca o nome.
-            'Identificador' => self::identificador($p),
+            'Identificador' => Identificador::paciente($p),
         ]));
-    }
-
-    /** "Maria das Graças Oliveira" (id 1) => "M.G.O. · Pront. 1" (sempre <= 30 caracteres). */
-    private static function identificador(Patient $paciente): string
-    {
-        $iniciais = collect(preg_split('/\s+/u', trim($paciente->nome_completo)))
-            ->reject(fn ($parte) => in_array(mb_strtolower($parte), ['da', 'das', 'de', 'do', 'dos', 'e'], true))
-            ->map(fn ($parte) => mb_strtoupper(mb_substr($parte, 0, 1)) . '.')
-            ->take(5)
-            ->implode('');
-
-        return mb_substr("{$iniciais} · Pront. {$paciente->id}", 0, 30);
     }
 }

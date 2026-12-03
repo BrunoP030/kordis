@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, provide } from 'vue'
+import { ref, reactive, computed, provide, watch } from 'vue'
 import {
   ScheduleComponent as EjsSchedule,
   ViewsDirective as EViews,
@@ -89,6 +89,27 @@ const pacientesOpcoes = computed(() => {
   if (atual && !lista.some((p) => p.Valor === atual)) lista.unshift({ Valor: atual, Texto: atual })
   return lista
 })
+// Leitos (Acompanhamento de Leitos): origem = paciente internado que vai para a cirurgia; destino = leito do pós-operatório.
+// LGPD: só o identificador reduzido do paciente aparece aqui.
+const leitosCadastro = ref([])
+async function carregarLeitos() {
+  try {
+    leitosCadastro.value = (await opcoesService.cadastros({ recarregar: true })).Leitos ?? []
+  } catch {
+    erros.geral = 'Não foi possível carregar a lista de leitos.'
+  }
+}
+const ROTULO_LEITO = { disponivel: 'Vago', limpeza: 'Aguardando higienização', ocupado: 'Ocupado' }
+const leitosOrigem = computed(() =>
+  leitosCadastro.value
+    .filter((l) => l.Id === form.leito_id || (l.Status === 'ocupado' && l.PacienteIdentificador))
+    .map((l) => ({ Id: l.Id, Texto: `${l.Nome} — ${l.PacienteIdentificador ?? 'sem paciente'}${l.Setor ? ` (${l.Setor})` : ''}` }))
+)
+const leitosDestino = computed(() =>
+  leitosCadastro.value
+    .filter((l) => l.Id === form.leito_destino_id || (l.Status !== 'ocupado' && l.Id !== form.leito_id))
+    .map((l) => ({ Id: l.Id, Texto: `${l.Nome} — ${ROTULO_LEITO[l.Status] ?? l.Status}${l.Setor ? ` (${l.Setor})` : ''}` }))
+)
 const CIRURGIOES = ['Dra. Helena', 'Dr. Rafael Costa', 'Dra. Camila Nogueira', 'Dr. André Lima']
 const ANESTESISTAS = ['Dr. Marcelo Tavares', 'Dra. Paula Mendes', 'Dr. Eduardo Ribeiro']
 const EQUIPE_APOIO = [
@@ -214,6 +235,14 @@ const dlgForm = ref(null)
 const enviando = ref(false)
 const erros = reactive({})
 const form = reactive({})
+
+// Escolher o leito de origem define o paciente da cirurgia (o internado naquele leito).
+watch(() => form.leito_id, (id) => {
+  if (!id) return
+  const leito = leitosCadastro.value.find((l) => l.Id === id)
+  if (leito?.PacienteIdentificador) form.paciente = leito.PacienteIdentificador
+  if (form.leito_destino_id === id) form.leito_destino_id = null
+})
 const editandoId = ref(null)
 
 function novoForm() {
@@ -222,6 +251,8 @@ function novoForm() {
     procedimento: '',
     cirurgiao: '',
     paciente: '',
+    leito_id: null,
+    leito_destino_id: null,
     tipo: 'eletiva',
     porte: null,
     anestesia: null,
@@ -248,6 +279,8 @@ function abrirFormulario(cirurgia = null, sugestao = {}) {
       procedimento: cirurgia.Subject,
       cirurgiao: cirurgia.Cirurgiao,
       paciente: cirurgia.Paciente ?? '',
+      leito_id: cirurgia.LeitoId ?? null,
+      leito_destino_id: cirurgia.LeitoDestinoId ?? null,
       tipo: cirurgia.Tipo,
       porte: cirurgia.Porte,
       anestesia: cirurgia.Anestesia,
@@ -272,6 +305,7 @@ function abrirFormulario(cirurgia = null, sugestao = {}) {
   }
   limpar(form)
   Object.assign(form, base)
+  carregarLeitos()
   carregarPacientes() // lista atualizada a cada abertura (altas e novas internações refletem na hora)
   dlgDetalhes.value?.hide()
   dlgForm.value?.show()
@@ -283,7 +317,8 @@ function validar() {
   if (!form.surgical_room_id) erros.surgical_room_id = 'Selecione a sala.'
   if (!form.procedimento.trim()) erros.procedimento = 'Informe o procedimento.'
   if (!form.cirurgiao.trim()) erros.cirurgiao = 'Informe o cirurgião.'
-  if (!(form.paciente ?? '').trim()) erros.paciente = 'Selecione o paciente.'
+  if (form.leito_id && form.leito_id === form.leito_destino_id) erros.leito_destino_id = 'O leito de destino deve ser diferente do de origem.'
+  if (!(form.paciente ?? '').trim()) erros.paciente = 'Selecione o paciente ou o leito de origem.'
   else if (form.paciente.length > 30) erros.paciente = 'Use apenas iniciais ou nº do prontuário (máx. 30 caracteres).'
   if (!form.data) erros.data = 'Informe a data.'
   if (!form.inicio) erros.inicio = 'Informe o horário de início.'
@@ -303,6 +338,8 @@ async function salvar() {
     procedimento: form.procedimento.trim(),
     cirurgiao: form.cirurgiao.trim(),
     paciente: (form.paciente ?? '').trim(),
+    leito_id: form.leito_id || null,
+    leito_destino_id: form.leito_destino_id || null,
     tipo: form.tipo,
     porte: form.porte,
     anestesia: form.anestesia,
@@ -533,6 +570,9 @@ async function trocarSala(sala) {
             <strong class="reserva-procedimento">{{ c.Subject }}</strong>
             <span class="reserva-linha"><span class="material-icons" aria-hidden="true">badge</span>{{ c.Cirurgiao }}</span>
             <span class="reserva-linha"><span class="material-icons" aria-hidden="true">person</span>{{ c.Paciente }}</span>
+            <span v-if="c.Leito || c.LeitoDestino" class="reserva-linha">
+              <span class="material-icons" aria-hidden="true">bed</span>{{ c.Leito ?? '—' }}<template v-if="c.LeitoDestino"> → {{ c.LeitoDestino }}</template>
+            </span>
           </div>
         </template>
       </ejs-schedule>
@@ -582,6 +622,7 @@ async function trocarSala(sala) {
             <label class="campo">Paciente *
               <ejs-combobox
                 v-model="form.paciente"
+                :enabled="!form.leito_id"
                 :dataSource="pacientesOpcoes"
                 :fields="{ text: 'Texto', value: 'Valor' }"
                 :allowFiltering="true"
@@ -591,13 +632,44 @@ async function trocarSala(sala) {
                 placeholder="Busque pelo nome do paciente"
                 noRecordsTemplate="Nenhum paciente ativo ou internado"
               />
-              <span class="campo-ajuda">Só pacientes ativos ou internados. LGPD: a agenda mostra apenas as iniciais e o nº do prontuário.</span>
+              <span class="campo-ajuda">{{ form.leito_id ? 'Definido pelo leito de origem.' : 'Só pacientes ativos ou internados. LGPD: a agenda mostra apenas as iniciais e o nº do prontuário.' }}</span>
               <span v-if="erros.paciente" class="campo-erro">{{ erros.paciente }}</span>
             </label>
             <label class="campo">Porte
               <ejs-dropdownlist v-model="form.porte" :dataSource="PORTES" :fields="camposLista" placeholder="Selecione" :showClearButton="true" />
             </label>
           </div>
+        </fieldset>
+
+        <fieldset class="grupo">
+          <legend>Leitos (Acompanhamento de Leitos)</legend>
+          <div class="linha">
+            <label class="campo">Leito de origem
+              <ejs-dropdownlist
+                v-model="form.leito_id"
+                :dataSource="leitosOrigem"
+                :fields="{ text: 'Texto', value: 'Id' }"
+                :allowFiltering="true"
+                :showClearButton="true"
+                placeholder="De onde o paciente sai"
+                noRecordsTemplate="Nenhum leito ocupado"
+              />
+              <span v-if="erros.leito_id" class="campo-erro">{{ erros.leito_id }}</span>
+            </label>
+            <label class="campo">Leito de destino (pós-operatório)
+              <ejs-dropdownlist
+                v-model="form.leito_destino_id"
+                :dataSource="leitosDestino"
+                :fields="{ text: 'Texto', value: 'Id' }"
+                :allowFiltering="true"
+                :showClearButton="true"
+                placeholder="Para onde o paciente vai"
+                noRecordsTemplate="Nenhum leito livre"
+              />
+              <span v-if="erros.leito_destino_id" class="campo-erro">{{ erros.leito_destino_id }}</span>
+            </label>
+          </div>
+          <span class="campo-ajuda">Aparece no painel de leitos: o de origem como "em cirurgia" e o de destino como reservado. Ao finalizar, o paciente passa ao destino e o de origem vai para higienização. Sem destino, o paciente volta ao mesmo leito.</span>
         </fieldset>
 
         <fieldset class="grupo">
@@ -735,6 +807,8 @@ async function trocarSala(sala) {
 
         <dl class="dados">
           <div class="dado"><span class="material-icons" aria-hidden="true">person</span><div><dt>Paciente</dt><dd>{{ detalhe.Paciente }}</dd></div></div>
+          <div v-if="detalhe.Leito" class="dado"><span class="material-icons" aria-hidden="true">bed</span><div><dt>Leito de origem</dt><dd>{{ detalhe.Leito }}</dd></div></div>
+          <div v-if="detalhe.LeitoDestino" class="dado"><span class="material-icons" aria-hidden="true">bookmark</span><div><dt>Leito de destino</dt><dd>{{ detalhe.LeitoDestino }}</dd></div></div>
           <div class="dado"><span class="material-icons" aria-hidden="true">badge</span><div><dt>Cirurgião</dt><dd>{{ detalhe.Cirurgiao }}</dd></div></div>
           <div class="dado"><span class="material-icons" aria-hidden="true">medical_services</span><div><dt>Anestesista</dt><dd>{{ detalhe.Anestesista || '—' }}</dd></div></div>
           <div class="dado"><span class="material-icons" aria-hidden="true">vaccines</span><div><dt>Anestesia</dt><dd>{{ rotulo(ANESTESIAS, detalhe.Anestesia) }}</dd></div></div>
@@ -1137,4 +1211,12 @@ async function trocarSala(sala) {
   .legenda-item { white-space: nowrap; }
   .linha { flex-direction: column; }
 }
+
+/* Cabeçalho da sala e linhas dos blocos da agenda */
+.sala-cabecalho { display: flex; align-items: center; gap: 6px; padding: 4px 6px; min-width: 0; }
+.sala-cabecalho-icone { font-size: 20px; color: var(--kordis-navy-800); }
+.sala-cabecalho-nome { font-size: 13px; color: var(--kordis-navy-900); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sala-cabecalho-total { margin-left: auto; font-size: 11px; color: var(--kordis-text-secondary); white-space: nowrap; }
+.reserva-linha { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reserva-linha .material-icons { font-size: 13px; flex: none; opacity: 0.8; }
 </style>

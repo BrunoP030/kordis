@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Bed;
 use App\Models\SurgicalBooking;
 use App\Models\SurgicalRoom;
 use App\Services\SurgicalBookingService;
@@ -24,7 +25,10 @@ class SurgicalBookingRequest extends FormRequest
             'surgical_room_id' => ['required', 'integer', Rule::exists(SurgicalRoom::class, 'id')->where('status', SimNao::SIM)],
             'procedimento' => ['required', 'string', 'max:255'],
             'cirurgiao' => ['required', 'string', 'max:255'],
-            'paciente' => ['required', 'string', 'max:30'],
+            // Com leito de origem, o identificador do paciente vem da internação (o serviço preenche).
+            'paciente' => ['required_without:leito_id', 'nullable', 'string', 'max:30'],
+            'leito_id' => ['nullable', 'integer', Rule::exists(Bed::class, 'id')],
+            'leito_destino_id' => ['nullable', 'integer', 'different:leito_id', Rule::exists(Bed::class, 'id')],
             'inicio_previsto' => ['required', 'date'],
             'fim_previsto' => ['required', 'date', 'after:inicio_previsto'],
             'tipo' => ['required', Rule::in(SurgicalBooking::TIPOS)],
@@ -44,6 +48,16 @@ class SurgicalBookingRequest extends FormRequest
         return [function (Validator $validator) {
             if ($validator->errors()->isNotEmpty()) {
                 return;
+            }
+
+            $origem = $this->filled('leito_id') ? Bed::find($this->input('leito_id')) : null;
+            if ($origem && ($origem->status !== 'ocupado' || ! $origem->paciente_id)) {
+                $validator->errors()->add('leito_id', "O {$origem->codigo} não tem paciente internado.");
+            }
+
+            $destino = $this->filled('leito_destino_id') ? Bed::find($this->input('leito_destino_id')) : null;
+            if ($destino && $destino->status === 'ocupado') {
+                $validator->errors()->add('leito_destino_id', "O {$destino->codigo} está ocupado. Escolha um leito vago ou em higienização.");
             }
 
             $conflito = app(SurgicalBookingService::class)->temConflito(
@@ -66,6 +80,8 @@ class SurgicalBookingRequest extends FormRequest
             'surgical_room_id.exists' => 'Sala inválida ou inativa.',
             'procedimento.required' => 'Informe o procedimento.',
             'cirurgiao.required' => 'Informe o cirurgião.',
+            'paciente.required_without' => 'Informe o paciente ou selecione o leito de origem.',
+            'leito_destino_id.different' => 'O leito de destino deve ser diferente do leito de origem.',
             'paciente.required' => 'Informe as iniciais ou o nº do prontuário do paciente.',
             'paciente.max' => 'Use apenas iniciais ou nº do prontuário (máx. 30 caracteres).',
             'inicio_previsto.required' => 'Informe o horário de início.',

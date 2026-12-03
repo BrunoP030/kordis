@@ -38,6 +38,8 @@ class BedPresenter
             'DesdeEm' => ($leito->status === 'ocupado' ? ($leito->entrada_em ?? $leito->updated_at) : $leito->updated_at)?->toIso8601String(),
             'Entrada' => $leito->entrada_em?->format('d/m/Y H:i'),
             'PrevisaoAlta' => $leito->previsao_alta?->format('d/m/Y'),
+            // Ligação com o Centro Cirúrgico (origem: paciente em cirurgia; destino: leito reservado).
+            'Cirurgia' => $leito->getAttribute('cirurgia_info'),
             'Responsavel' => $leito->status === 'limpeza' ? $leito->responsavel?->name : null,
         ];
     }

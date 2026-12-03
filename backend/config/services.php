@@ -43,12 +43,14 @@ return [
     */
     'sair' => [
         'enabled' => env('SAIR_AI_ENABLED', true),
-        'provider' => env('SAIR_AI_PROVIDER', 'openai'),
-        'api_key' => env('SAIR_AI_PROVIDER', 'openai') === 'anthropic' ? env('ANTHROPIC_API_KEY') : env('SAIR_AI_API_KEY'),
+        // anthropic (Claude Haiku, padrão) ou openai.
+        'provider' => env('SAIR_AI_PROVIDER', 'anthropic'),
+        'api_key' => env('SAIR_AI_PROVIDER', 'anthropic') === 'anthropic'
+            ? (env('ANTHROPIC_API_KEY') ?: env('SAIR_AI_API_KEY'))
+            : env('SAIR_AI_API_KEY'),
+        'anthropic_url' => env('SAIR_AI_ANTHROPIC_URL', 'https://api.anthropic.com/v1/messages'),
         'api_url' => env('SAIR_AI_API_URL', 'https://api.openai.com/v1/chat/completions'),
-        'model' => env('SAIR_AI_MODEL', env('SAIR_AI_PROVIDER', 'openai') === 'anthropic' ? 'claude-opus-5-5' : 'gpt-4o-mini'),
-        // Claude: "low" pensa pouco e responde direto (o JSON é curto e objetivo).
-        'effort' => env('SAIR_AI_EFFORT', 'low'),
+        'model' => env('SAIR_AI_MODEL', env('SAIR_AI_PROVIDER', 'anthropic') === 'anthropic' ? 'claude-haiku-5-5' : 'gpt-4o-mini'),
         'max_tokens' => (int) env('SAIR_AI_MAX_TOKENS', 2048),
         // Mesma situação => mesma análise: a resposta fica em cache até os indicadores mudarem (segundos).
         'cache_ttl' => (int) env('SAIR_AI_CACHE_TTL', 1800),

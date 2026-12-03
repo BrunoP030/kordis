@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use Anthropic\Client;
 use App\Models\Bed;
 use App\Models\NursingTask;
 use App\Models\Sector;
@@ -15,16 +14,19 @@ use Illuminate\Support\Facades\Log;
 /**
  * S.A.I.R. — prevê gargalos operacionais por Andar e Setor.
  *
- * Com o token configurado, envia os indicadores agregados (sem dados de pacientes) para a IA e devolve
- * a análise dela: OpenAI por padrão (SAIR_AI_API_KEY) ou Claude (SAIR_AI_PROVIDER=anthropic). Sem token,
- * desligada ou se a API falhar/recusar, o motor de regras local devolve exatamente a mesma estrutura JSON.
+ * Com a chave configurada, envia os indicadores agregados para a IA e devolve a análise dela: Claude Haiku
+ * (API da Anthropic, ANTHROPIC_API_KEY) por padrão, ou OpenAI (SAIR_AI_PROVIDER=openai). Sem chave, desligada
+ * ou se a API falhar/recusar, o motor de regras local devolve exatamente a mesma estrutura JSON.
+ *
+ * LGPD: para a IA só vão contagens e percentuais por andar/setor — nunca nome, iniciais, prontuário, CPF,
+ * leito ligado a paciente ou procedimento (ver sanitizarEntrada(), uma lista fechada de campos).
  *
  * Economia de tokens:
  *  - só os setores com alguma movimentação vão para a IA, em JSON compacto e sem campos zerados;
  *  - se o motor local não vê nenhum sinal de alerta, a IA nem é chamada (operação normal custa 0 token);
  *  - a resposta fica em cache enquanto a situação não muda (esperas arredondadas em faixas de 15 min,
  *    para o relógio não invalidar o cache a cada minuto) e há no máximo uma chamada por intervalo;
- *  - saída estruturada (JSON no formato do esquema, sem texto extra) e, no Claude, esforço "low".
+ *  - saída em JSON no formato do esquema (extraído e validado por normalizar()).
  */
 class SairAiService
 {
@@ -35,6 +37,9 @@ class SairAiService
 
     /** Esperas de higienização vão para a IA arredondadas nesta faixa (minutos). */
     private const FAIXA_ESPERA_MIN = 15;
+
+    /** Cirurgias que começam nas próximas horas já contam como leito reservado/ocupação projetada. */
+    private const JANELA_CIRURGIA_H = 6;
 
     private const CHAVE_TRAVA = 'sair.ultima_chamada_api';
 
@@ -48,7 +53,7 @@ class SairAiService
             return $local;
         }
 
-        $entrada = $this->entradaCompacta($indicadores);
+        $entrada = $this->sanitizarEntrada($this->entradaCompacta($indicadores));
         $chave = 'sair.analise.' . md5(json_encode($entrada));
         $ttl = (int) config('services.sair.cache_ttl');
 
@@ -113,12 +118,35 @@ class SairAiService
             ->get()
             ->countBy(fn (SurgicalBooking $b) => $b->room?->sector_id ?? $setorCirurgico);
 
-        $lista = $setores->map(function (Sector $s) use ($leitos, $pendentes, $atrasadas, $agora) {
+        // Integração Centro Cirúrgico <-> Leitos (só contagens por setor; nada de paciente).
+        $janela = $agora->copy()->addHours(self::JANELA_CIRURGIA_H);
+        $ativas = SurgicalBooking::query()
+            ->with(['leito:id,sector_id,status', 'leitoDestino:id,sector_id,status'])
+            ->whereIn('status', ['agendado', 'em_andamento'])
+            ->where(fn ($q) => $q->where('status', 'em_andamento')->orWhere('inicio_previsto', '<=', $janela))
+            ->get();
+
+        $emCirurgia = $ativas->where('status', 'em_andamento')->pluck('leito.sector_id')->filter()->countBy();
+        $reservados = $ativas->filter(fn ($b) => $b->leitoDestino && $b->leitoDestino->status !== 'ocupado')
+            ->pluck('leitoDestino.sector_id')->filter()->countBy();
+        $semDestino = $ativas->filter(fn ($b) => $b->leitoDestino && $b->leitoDestino->status === 'ocupado')
+            ->pluck('leitoDestino.sector_id')->filter()->countBy();
+
+        $altasHoje = Bed::query()
+            ->where('status', 'ocupado')
+            ->whereNotNull('previsao_alta')
+            ->whereDate('previsao_alta', '<=', $agora->toDateString())
+            ->selectRaw('sector_id, count(*) as total')
+            ->groupBy('sector_id')
+            ->pluck('total', 'sector_id');
+
+        $lista = $setores->map(function (Sector $s) use ($leitos, $pendentes, $atrasadas, $agora, $emCirurgia, $reservados, $semDestino, $altasHoje) {
             $doSetor = $leitos->get($s->id, collect());
             $total = $doSetor->count();
             $ocupados = $doSetor->where('status', 'ocupado')->count();
             $limpeza = $doSetor->where('status', 'limpeza');
             $esperas = $limpeza->map(fn (Bed $b) => (int) $b->updated_at->diffInMinutes($agora, true));
+            $reservas = (int) ($reservados[$s->id] ?? 0);
 
             return [
                 'andar' => $s->floor->nome,
@@ -133,6 +161,11 @@ class SairAiService
                 'maior_espera_higienizacao_min' => (int) ($esperas->max() ?? 0),
                 'tarefas_pendentes' => (int) ($pendentes[$s->id] ?? 0),
                 'cirurgias_atrasadas' => (int) ($atrasadas[$s->id] ?? 0),
+                'pacientes_em_cirurgia' => (int) ($emCirurgia[$s->id] ?? 0),
+                'leitos_reservados_cirurgia' => $reservas,
+                'reserva_destino_indisponivel' => (int) ($semDestino[$s->id] ?? 0),
+                'ocupacao_projetada_pct' => $total ? (int) round(min($total, $ocupados + $reservas) / $total * 100) : 0,
+                'altas_previstas_hoje' => (int) ($altasHoje[$s->id] ?? 0),
             ];
         })->sortBy([['andar_numero', 'asc'], ['setor', 'asc']])->values()->all();
 
@@ -147,7 +180,8 @@ class SairAiService
     {
         $setores = [];
         foreach ($indicadores['setores'] as $s) {
-            $sinais = $s['leitos_ocupados'] + $s['leitos_aguardando_higienizacao'] + $s['tarefas_pendentes'] + $s['cirurgias_atrasadas'];
+            $sinais = $s['leitos_ocupados'] + $s['leitos_aguardando_higienizacao'] + $s['tarefas_pendentes'] + $s['cirurgias_atrasadas']
+                + $s['pacientes_em_cirurgia'] + $s['leitos_reservados_cirurgia'] + $s['reserva_destino_indisponivel'];
             if ($sinais === 0) {
                 continue;
             }
@@ -165,11 +199,52 @@ class SairAiService
                 'maior_espera_min' => $espera ? (int) (ceil($espera / self::FAIXA_ESPERA_MIN) * self::FAIXA_ESPERA_MIN) : 0,
                 'tarefas_pendentes' => $s['tarefas_pendentes'],
                 'cirurgias_atrasadas' => $s['cirurgias_atrasadas'],
+                'em_cirurgia' => $s['pacientes_em_cirurgia'],
+                'reservados_cirurgia' => $s['leitos_reservados_cirurgia'],
+                'destino_indisponivel' => $s['reserva_destino_indisponivel'],
+                'ocupacao_projetada_pct' => $s['ocupacao_projetada_pct'],
+                'altas_previstas_hoje' => $s['altas_previstas_hoje'],
             ];
             $setores[] = array_filter($item, fn ($v) => $v !== 0 && $v !== '');
         }
 
-        return ['limite_higienizacao_min' => self::LIMPEZA_ATRASADA_MIN, 'setores' => $setores];
+        return ['limite_higienizacao_min' => self::LIMPEZA_ATRASADA_MIN, 'janela_cirurgia_h' => self::JANELA_CIRURGIA_H, 'setores' => $setores];
+    }
+
+    /**
+     * LGPD / minimização: lista fechada do que pode sair do servidor. Qualquer chave fora dela é descartada e
+     * os valores são forçados a inteiro (ou a texto curto, só para andar/setor/tipo, que são da estrutura do hospital).
+     */
+    private function sanitizarEntrada(array $entrada): array
+    {
+        $textos = ['andar', 'setor', 'tipo'];
+        $numeros = [
+            'leitos', 'ocupados', 'ocupacao_pct', 'aguard_higienizacao', 'higienizacao_atrasada', 'maior_espera_min',
+            'tarefas_pendentes', 'cirurgias_atrasadas', 'em_cirurgia', 'reservados_cirurgia', 'destino_indisponivel',
+            'ocupacao_projetada_pct', 'altas_previstas_hoje',
+        ];
+
+        $setores = [];
+        foreach ($entrada['setores'] ?? [] as $s) {
+            $limpo = [];
+            foreach ($textos as $campo) {
+                if (isset($s[$campo])) {
+                    $limpo[$campo] = mb_substr(preg_replace('/[^\p{L}\p{N} ºª°.,()&\/\-]/u', '', (string) $s[$campo]), 0, 60);
+                }
+            }
+            foreach ($numeros as $campo) {
+                if (! empty($s[$campo])) {
+                    $limpo[$campo] = (int) $s[$campo];
+                }
+            }
+            $setores[] = $limpo;
+        }
+
+        return [
+            'limite_higienizacao_min' => (int) $entrada['limite_higienizacao_min'],
+            'janela_cirurgia_h' => (int) $entrada['janela_cirurgia_h'],
+            'setores' => $setores,
+        ];
     }
 
     // ------------------------------------------------------------- OpenAI (padrão)
@@ -228,52 +303,62 @@ class SairAiService
     private function consultarClaude(array $entrada): ?array
     {
         try {
-            $client = new Client(apiKey: config('services.sair.api_key'));
+            $resposta = Http::withHeaders([
+                'x-api-key' => (string) config('services.sair.api_key'),
+                'anthropic-version' => '2023-06-01',
+            ])
+                ->acceptJson()
+                ->timeout(25)
+                ->post(config('services.sair.anthropic_url'), [
+                    'model' => config('services.sair.model'),
+                    'max_tokens' => config('services.sair.max_tokens'),
+                    'temperature' => 0.2,
+                    'system' => $this->promptDoSistema() . "\n\nResponda SOMENTE com um objeto JSON válido, sem texto antes ou depois, neste esquema:\n"
+                        . json_encode($this->esquemaResposta(), JSON_UNESCAPED_UNICODE),
+                    'messages' => [['role' => 'user', 'content' => json_encode($entrada, JSON_UNESCAPED_UNICODE)]],
+                ])
+                ->throw();
 
-            $resposta = $client->beta->messages->create(
-                model: config('services.sair.model'),
-                maxTokens: config('services.sair.max_tokens'),
-                system: $this->promptDoSistema(),
-                messages: [['role' => 'user', 'content' => json_encode($entrada, JSON_UNESCAPED_UNICODE)]],
-                outputConfig: [
-                    'effort' => config('services.sair.effort'),
-                    'format' => ['type' => 'json_schema', 'schema' => $this->esquemaResposta()],
-                ],
-                // Se o modelo recusar por política, a API tenta outro modelo na mesma chamada.
-                fallbacks: 'default',
-                betas: ['server-side-fallback-2026-07-01'],
-            );
-
-            $tokens = $resposta->usage->inputTokens + $resposta->usage->outputTokens;
+            $entradaTokens = (int) $resposta->json('usage.input_tokens', 0);
+            $saidaTokens = (int) $resposta->json('usage.output_tokens', 0);
             Log::info('S.A.I.R.: consulta ao Claude', [
-                'modelo' => $resposta->model,
-                'tokens_entrada' => $resposta->usage->inputTokens,
-                'tokens_saida' => $resposta->usage->outputTokens,
-                'stop_reason' => $resposta->stopReason,
+                'modelo' => $resposta->json('model'),
+                'tokens_entrada' => $entradaTokens,
+                'tokens_saida' => $saidaTokens,
+                'stop_reason' => $resposta->json('stop_reason'),
             ]);
 
             // Recusa ou resposta cortada: segue com as regras locais.
-            if ($resposta->stopReason !== 'end_turn') {
+            if ($resposta->json('stop_reason') !== 'end_turn') {
                 return null;
             }
 
-            foreach ($resposta->content as $bloco) {
-                if ($bloco->type === 'text') {
-                    $json = json_decode($bloco->text, true);
+            $texto = collect($resposta->json('content', []))->firstWhere('type', 'text')['text'] ?? '';
+            $json = $this->extrairJson($texto);
 
-                    return is_array($json) ? $this->normalizar($json, 'api_real', $tokens) : null;
-                }
-            }
-
-            return null;
+            return $json ? $this->normalizar($json, 'api_real', $entradaTokens + $saidaTokens) : null;
         } catch (\Throwable $e) {
             // Sem rede, chave inválida, sem crédito, limite de uso...: o painel continua com as regras locais.
-            Log::warning('S.A.I.R.: falha ao consultar o Claude, usando simulação local.', [
+            Log::warning('S.A.I.R.: falha ao consultar o Claude, usando regras locais.', [
                 'erro' => $e::class . ': ' . $e->getMessage(),
             ]);
 
             return null;
         }
+    }
+
+    /** Tolera cerca de markdown (```json) ou texto solto em volta do objeto JSON. */
+    private function extrairJson(string $texto): ?array
+    {
+        $inicio = strpos($texto, '{');
+        $fim = strrpos($texto, '}');
+        if ($inicio === false || $fim === false || $fim < $inicio) {
+            return null;
+        }
+
+        $json = json_decode(substr($texto, $inicio, $fim - $inicio + 1), true);
+
+        return is_array($json) ? $json : null;
     }
 
     /** Formato garantido pela API (saída estruturada): nada de texto fora do JSON. */
@@ -313,8 +398,12 @@ class SairAiService
 Você é a S.A.I.R., assistente de operações de um hospital. Recebe, em JSON, indicadores atuais por Andar e Setor
 (só setores com movimentação; campo ausente = 0): leitos, ocupados, ocupacao_pct, aguard_higienizacao,
 higienizacao_atrasada (leitos esperando limpeza além de limite_higienizacao_min), maior_espera_min,
-tarefas_pendentes do Kanban e cirurgias_atrasadas.
-Aponte gargalos atuais ou iminentes, do mais grave ao menos grave. Português do Brasil, frases curtas e objetivas,
+tarefas_pendentes do Kanban e cirurgias_atrasadas. Integração com o Centro Cirúrgico: em_cirurgia (pacientes
+que saíram do leito para a cirurgia), reservados_cirurgia (leitos de destino reservados para o pós-operatório
+nas próximas janela_cirurgia_h horas), destino_indisponivel (reservas cujo leito de destino já está ocupado, ou
+seja, pós-operatório sem leito), ocupacao_projetada_pct (ocupação somando as reservas) e altas_previstas_hoje.
+Aponte gargalos atuais E futuros (ex.: ocupação projetada alta, pós-operatório sem leito, higienização
+parada com cirurgia chegando), do mais grave ao menos grave. Português do Brasil, frases curtas e objetivas,
 com os números. Use os nomes de andar e setor exatamente como recebidos. Não invente dados nem cite pacientes.
 resumo_curto: até 60 caracteres. status_geral: o pior nível entre os alertas ("verde" e lista vazia se não houver gargalo).
 PROMPT;
@@ -347,6 +436,16 @@ PROMPT;
                 $problemas[] = ($n === 1 ? '1 leito aguardando' : "{$n} leitos aguardando")
                     . ' higienização há mais de ' . self::LIMPEZA_ATRASADA_MIN . ' min';
                 $acoes[] = "Priorizar a equipe de limpeza em {$s['setor']} para liberar o giro de leito";
+            }
+            if ($s['reserva_destino_indisponivel'] > 0) {
+                $subir('vermelho');
+                $problemas[] = "{$s['reserva_destino_indisponivel']} pós-operatório(s) sem leito de destino disponível";
+                $acoes[] = 'Antecipar altas ou escolher outro leito de destino com o Centro Cirúrgico';
+            }
+            if ($s['total_leitos'] > 0 && $s['ocupacao_projetada_pct'] >= 90 && $s['taxa_ocupacao_pct'] < 90) {
+                $subir('amarelo');
+                $problemas[] = "ocupação projetada de {$s['ocupacao_projetada_pct']}% com as reservas de cirurgia";
+                $acoes[] = 'Preparar leitos e confirmar altas antes da chegada dos pacientes operados';
             }
             if ($s['tarefas_pendentes'] >= 3) {
                 $subir($s['tarefas_pendentes'] >= 5 ? 'vermelho' : 'amarelo');
