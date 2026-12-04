@@ -1,5 +1,14 @@
 <template>
   <div class="login">
+    <div class="login__foto" aria-hidden="true"></div>
+    <div class="login__faixa" aria-hidden="true"></div>
+    <div class="login__faixa-detalhe" aria-hidden="true"></div>
+    <div class="login__marca">
+      <img class="login__simbolo" src="../../assets/brand/kordis-symbol.png" alt="" />
+      <h1>Leitos, cirurgias e equipes em um só lugar.</h1>
+      <p>Gestão hospitalar integrada, em tempo real e com alertas antes que a fila se forme.</p>
+    </div>
+
     <form class="login__card" @submit.prevent="entrar">
       <img class="login__logo" src="../../assets/brand/kordis-logo.png" alt="Kordis" />
       <ejs-textbox v-model="email" placeholder="E-mail" floatLabelType="Auto" type="email" />
@@ -85,21 +94,81 @@ async function entrar() {
 
 <style scoped>
 .login {
+  position: relative;
   display: flex;
   align-items: center;
-  justify-content: center;
-  height: 100vh;
+  justify-content: flex-end;
+  min-height: 100vh;
+  padding: 2rem clamp(1.5rem, 9vw, 9rem);
+  overflow: hidden;
   background: var(--kordis-bg-sidebar);
 }
+/* Foto do hospital bem apagada sobre toda a tela. */
+.login__foto {
+  position: absolute;
+  inset: 0;
+  background: url('../../assets/brand/login-hospital.webp') center / cover no-repeat;
+  opacity: 0.13;
+  filter: saturate(0.6);
+}
+/* Faixa azul com o corte diagonal do K, com a mesma foto por baixo. */
+.login__faixa {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(135deg, rgba(20, 36, 91, 0.96), rgba(30, 58, 138, 0.92) 60%, rgba(43, 163, 185, 0.85)),
+    url('../../assets/brand/login-hospital.webp') center / cover no-repeat;
+  clip-path: polygon(0 0, 58% 0, 40% 100%, 0 100%);
+}
+/* Traço em azul-turquesa acompanhando a diagonal, como a perna do K. */
+.login__faixa-detalhe {
+  position: absolute;
+  inset: 0;
+  background: var(--kordis-teal-500);
+  clip-path: polygon(58% 0, 61.5% 0, 43.5% 100%, 40% 100%);
+}
+.login__marca {
+  position: absolute;
+  left: clamp(1.5rem, 6vw, 6rem);
+  top: 50%;
+  width: min(32vw, 440px);
+  transform: translateY(-50%);
+  color: var(--kordis-text-on-navy);
+}
+.login__simbolo {
+  width: 72px;
+  margin-bottom: 1.5rem;
+  border-radius: 16px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+}
+.login__marca h1 {
+  margin: 0 0 0.75rem;
+  font-size: clamp(1.5rem, 2.4vw, 2.25rem);
+  font-weight: 700;
+  line-height: 1.2;
+}
+.login__marca p {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.5;
+  opacity: 0.85;
+}
 .login__card {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
   width: 380px;
+  max-width: 100%;
   padding: 2rem;
   background: white;
   border-radius: 12px;
-  box-shadow: 0 2px 12px rgba(20, 36, 91, 0.1);
+  box-shadow: 0 12px 40px rgba(20, 36, 91, 0.18);
+}
+@media (max-width: 900px) {
+  .login { justify-content: center; padding: 1.5rem; }
+  .login__faixa, .login__faixa-detalhe, .login__marca { display: none; }
+  .login__foto { opacity: 0.2; }
 }
 .login__logo {
   height: 32px;
