@@ -17,7 +17,7 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
-        if (! Auth::attempt($credenciais, remember: true)) {
+        if (! Auth::attempt($credenciais + ['ativo' => 1], remember: true)) {
             throw ValidationException::withMessages(['email' => 'Credenciais inválidas.']);
         }
 

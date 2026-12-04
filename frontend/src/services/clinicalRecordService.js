@@ -12,6 +12,11 @@ export default {
     return data
   },
 
+  async atualizar(registroId, dados) {
+    const { data } = await api.put(`/clinical-records/${registroId}`, dados)
+    return data
+  },
+
   async excluir(registroId) {
     await api.delete(`/clinical-records/${registroId}`)
   },

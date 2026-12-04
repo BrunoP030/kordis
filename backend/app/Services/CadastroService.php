@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Cadastros\RegistroCadastros;
+use App\Events\LeitosAtualizados;
 use App\Support\SimNao;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
@@ -115,6 +116,8 @@ class CadastroService
             return $registro;
         });
 
+        $this->avisarLeitos($chave);
+
         return $this->linhaDe($def, $registro->refresh());
     }
 
@@ -134,6 +137,8 @@ class CadastroService
             $registro->update($dados);
             $this->depoisDeSalvar($def, $registro);
         });
+
+        $this->avisarLeitos($chave);
 
         return $this->linhaDe($def, $registro->refresh());
     }
@@ -156,6 +161,7 @@ class CadastroService
 
         try {
             $registro->delete();
+            $this->avisarLeitos($chave);
         } catch (QueryException $e) {
             // 23503 = violação de chave estrangeira (registro em uso em outra tabela).
             if ($e->getCode() === '23503') {
@@ -168,6 +174,14 @@ class CadastroService
     }
 
     // ---------------------------------------------------------------------
+
+    /** Andares, setores e leitos mudam o que a tela de Leitos mostra: avisa as telas abertas. */
+    private function avisarLeitos(string $chave): void
+    {
+        if (in_array($chave, ['andares', 'setores', 'leitos'], true)) {
+            LeitosAtualizados::publicar();
+        }
+    }
 
     private function validar(array $def, array $entrada, ?Model $registro = null): array
     {

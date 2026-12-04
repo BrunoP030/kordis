@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\LeitosAtualizados;
 use App\Models\Bed;
 use App\Models\SurgicalBooking;
 use Illuminate\Database\Eloquent\Collection;
@@ -101,6 +102,8 @@ class BedService
         } elseif ($statusAnterior === 'limpeza' && $novoStatus !== 'limpeza') {
             $this->tarefas->concluirHigienizacao($leito);
         }
+
+        LeitosAtualizados::publicar();
 
         $leito->refresh()->load(['responsavel', 'paciente', 'medico', 'sector.floor']);
 

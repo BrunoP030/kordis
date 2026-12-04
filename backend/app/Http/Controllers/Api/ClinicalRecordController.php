@@ -45,6 +45,13 @@ class ClinicalRecordController extends Controller
         ]);
     }
 
+    public function update(ClinicalRecordRequest $request, ClinicalRecord $clinicalRecord): JsonResponse
+    {
+        $clinicalRecord->update($request->validated());
+
+        return response()->json($this->presenter->paraRegistro($clinicalRecord->refresh()->load(['autor', 'tipo'])));
+    }
+
     public function destroy(ClinicalRecord $clinicalRecord): JsonResponse
     {
         $clinicalRecord->delete();

@@ -38,6 +38,10 @@ class ClinicalRecordPresenter
             'Descricao' => $registro->descricao,
             'Autor' => $registro->autor?->name,
             'CriadoEm' => $registro->created_at->format('Y-m-d\TH:i:s'),
+            // Só aparece quando o registro foi alterado depois de criado.
+            'EditadoEm' => $registro->updated_at && $registro->updated_at->diffInSeconds($registro->created_at, true) > 1
+                ? $registro->updated_at->format('Y-m-d\TH:i:s')
+                : null,
         ];
     }
 

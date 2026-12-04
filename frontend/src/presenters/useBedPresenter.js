@@ -1,18 +1,16 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import bedService from '../services/bedService'
 import { obterEcho } from '../services/echo'
-import { useAuthStore } from '../stores/auth'
 
-const CANAL = 'centro-cirurgico'
-const EVENTO = '.reserva.atualizada'
-// Rede de segurança: mesmo sem WebSocket, a tela se alinha com o Centro Cirúrgico a cada 30 s.
-const INTERVALO_MS = 30000
+const CANAL = 'leitos'
+const EVENTO = '.leitos.atualizados'
+// Rede de segurança: se o WebSocket cair, a tela ainda se atualiza sozinha a cada 60 s.
+const INTERVALO_MS = 60000
 
 export function useBedPresenter() {
   const leitos = ref([])
   const carregando = ref(false)
   const erro = ref(null)
-  const auth = useAuthStore()
 
   // silencioso: atualizações automáticas não piscam a tela nem apagam a lista em caso de falha momentânea.
   async function carregar({ silencioso = false } = {}) {
@@ -32,7 +30,7 @@ export function useBedPresenter() {
 
   let timer = null
   let canal = null
-  // Agrupa rajadas de eventos (ex.: iniciar + finalizar) em um único recarregamento.
+  // Agrupa rajadas de eventos (ex.: finalizar cirurgia = 2 leitos mudam) em um único recarregamento.
   let pendente = null
   const aoMudarCirurgia = () => {
     clearTimeout(pendente)
@@ -60,11 +58,9 @@ export function useBedPresenter() {
   onMounted(() => {
     carregar()
     timer = setInterval(() => !document.hidden && carregar({ silencioso: true }), INTERVALO_MS)
-    // Cirurgia agendada/iniciada/finalizada muda o que o leito mostra (e a finalização move o paciente).
-    if (auth.tem('centro-cirurgico.visualizar')) {
-      canal = obterEcho()?.private(CANAL) ?? null
-      canal?.listen(EVENTO, aoMudarCirurgia)
-    }
+    // O servidor avisa a cada mudança de leito (status, paciente, cirurgia ligada); a lista é recarregada pelo endpoint autenticado.
+    canal = obterEcho()?.private(CANAL) ?? null
+    canal?.listen(EVENTO, aoMudarCirurgia)
   })
 
   onUnmounted(() => {

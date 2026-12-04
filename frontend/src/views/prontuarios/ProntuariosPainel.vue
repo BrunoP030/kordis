@@ -11,12 +11,14 @@ import opcoesService from '../../services/opcoesService'
 const auth = useAuthStore()
 // Apenas médicos/cirurgiões (prontuarios.criar) veem o botão e o formulário de inserção.
 const podeCriar = computed(() => auth.tem('prontuarios.criar'))
+// Editar (prontuarios.editar: médicos e administrador) e excluir (só o Administrador); o backend valida de novo.
+const podeEditar = computed(() => auth.tem('prontuarios.editar'))
 // Só o Administrador exclui registros (o backend valida de novo).
 const podeExcluir = computed(() => auth.tem('prontuarios.excluir'))
 
 const {
   pacientes, paciente, registros, carregandoPacientes, carregandoHistorico, erro,
-  buscarPacientes, selecionarPaciente, criarRegistro, excluirRegistro, pesquisou,
+  buscarPacientes, selecionarPaciente, criarRegistro, atualizarRegistro, excluirRegistro, pesquisou,
 } = useClinicalRecordPresenter()
 
 // Tipos vêm da tabela tipos_prontuario (só os com status 1 = Sim); o ícone é escolhido pelo nome.
@@ -78,10 +80,15 @@ const dialogo = ref(null)
 const enviando = ref(false)
 const erros = reactive({})
 const form = reactive({ tipo_prontuario_id: null, titulo: '', descricao: '' })
+const editandoId = ref(null)
 
-function abrirModal() {
+// registro = null cria; com registro, edita.
+function abrirModal(registro = null) {
   Object.keys(erros).forEach((k) => delete erros[k])
-  Object.assign(form, { tipo_prontuario_id: TIPOS.value[0]?.valor ?? null, titulo: '', descricao: '' })
+  editandoId.value = registro?.Id ?? null
+  Object.assign(form, registro
+    ? { tipo_prontuario_id: registro.Tipo, titulo: registro.Titulo, descricao: registro.Descricao }
+    : { tipo_prontuario_id: TIPOS.value[0]?.valor ?? null, titulo: '', descricao: '' })
   dialogo.value?.show()
 }
 
@@ -92,11 +99,12 @@ async function salvar() {
   if (Object.keys(erros).length) return
 
   enviando.value = true
-  const resultado = await criarRegistro({
+  const dados = {
     tipo_prontuario_id: form.tipo_prontuario_id,
     titulo: form.titulo.trim(),
     descricao: form.descricao.trim(),
-  })
+  }
+  const resultado = editandoId.value ? await atualizarRegistro(editandoId.value, dados) : await criarRegistro(dados)
   enviando.value = false
 
   if (resultado.ok) {
@@ -163,7 +171,7 @@ async function salvar() {
               </p>
             </div>
 
-            <ejs-button v-if="podeCriar" :is-primary="true" title="Registrar uma nova evolução clínica" @click="abrirModal">
+            <ejs-button v-if="podeCriar" :is-primary="true" title="Registrar uma nova evolução clínica" @click="abrirModal()">
               <span class="material-icons">add</span> Novo Registro / Evolução Clínica
             </ejs-button>
           </header>
@@ -189,7 +197,15 @@ async function salvar() {
               <article class="registro-corpo">
                 <header class="registro-topo">
                   <span class="registro-tipo">{{ r.TipoNome }}</span>
-                  <time :datetime="r.CriadoEm">{{ formataData(r.CriadoEm) }}</time>
+                  <time :datetime="r.CriadoEm">{{ formataData(r.CriadoEm) }}<template v-if="r.EditadoEm"> · editado {{ formataData(r.EditadoEm) }}</template></time>
+                  <button
+                    v-if="podeEditar"
+                    type="button"
+                    class="registro-excluir registro-editar"
+                    title="Editar registro"
+                    aria-label="Editar registro"
+                    @click="abrirModal(r)"
+                  ><span class="material-icons" aria-hidden="true">edit</span></button>
                   <button
                     v-if="podeExcluir"
                     type="button"
@@ -228,9 +244,9 @@ async function salvar() {
     </ejs-dialog>
 
     <ejs-dialog
-      v-if="podeCriar"
+      v-if="podeCriar || podeEditar"
       ref="dialogo"
-      header="Novo Registro / Evolução Clínica"
+      :header="editandoId ? 'Editar Registro Clínico' : 'Novo Registro / Evolução Clínica'"
       width="560px"
       :visible="false"
       :isModal="true"
@@ -258,7 +274,7 @@ async function salvar() {
 
         <div class="acoes">
           <ejs-button type="button" @click="dialogo?.hide()">Cancelar</ejs-button>
-          <ejs-button type="submit" :is-primary="true" :disabled="enviando">{{ enviando ? 'Salvando...' : 'Salvar registro' }}</ejs-button>
+          <ejs-button type="submit" :is-primary="true" :disabled="enviando">{{ enviando ? 'Salvando...' : editandoId ? 'Salvar alterações' : 'Salvar registro' }}</ejs-button>
         </div>
       </form>
     </ejs-dialog>
@@ -383,6 +399,8 @@ async function salvar() {
 .registro-topo { align-items: center; }
 .registro-topo time { margin-left: auto; }
 .registro-excluir { display: flex; margin-left: 8px; padding: 2px; color: var(--kordis-text-secondary); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.registro-editar { margin-left: 4px; }
+.registro-editar:hover { color: var(--kordis-navy-800); background: var(--kordis-bg-sidebar); }
 .registro-excluir:hover { color: #b91c1c; background: #fee2e2; }
 .registro-excluir .material-icons { font-size: 18px; }
 .registro-tipo { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--kordis-teal-500); }

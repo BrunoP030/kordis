@@ -12,6 +12,9 @@ Broadcast::channel('tarefas.higienizacao', fn ($user) => $user->can('dashboard.v
 // Todos os cards: fora do alcance de quem só tem o perfil de limpeza.
 Broadcast::channel('tarefas', fn ($user) => $user->can('dashboard.visualizar') && ! $user->apenasLimpeza());
 
+// Mudanças nos leitos (aviso sem dados de paciente): quem pode ver a tela de Leitos.
+Broadcast::channel('leitos', fn ($user) => $user->can('leitos.visualizar'));
+
 Broadcast::channel('centro-cirurgico', function ($user) {
     return $user->can('centro-cirurgico.visualizar');
 });

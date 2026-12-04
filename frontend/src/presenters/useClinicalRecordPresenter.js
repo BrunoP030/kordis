@@ -61,6 +61,24 @@ export function useClinicalRecordPresenter() {
     }
   }
 
+  function extrairErros(e, padrao) {
+    const erros = {}
+    for (const [campo, msgs] of Object.entries(e.response?.data?.errors ?? {})) erros[campo] = msgs[0]
+    if (!Object.keys(erros).length) erros.geral = e.response?.data?.message ?? padrao
+    return erros
+  }
+
+  // Retorna { ok: true } ou { ok: false, erros: { campo: 'mensagem' } }.
+  async function atualizarRegistro(id, dados) {
+    try {
+      const atualizado = await clinicalRecordService.atualizar(id, dados)
+      registros.value = registros.value.map((r) => (r.Id === id ? atualizado : r))
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, erros: extrairErros(e, 'Não foi possível atualizar o registro.') }
+    }
+  }
+
   // Retorna { ok: true } ou { ok: false, erro }.
   async function excluirRegistro(id) {
     try {
@@ -74,6 +92,6 @@ export function useClinicalRecordPresenter() {
 
   return {
     pacientes, paciente, registros, carregandoPacientes, carregandoHistorico, erro,
-    buscarPacientes, selecionarPaciente, criarRegistro, excluirRegistro, pesquisou,
+    buscarPacientes, selecionarPaciente, criarRegistro, atualizarRegistro, excluirRegistro, pesquisou,
   }
 }

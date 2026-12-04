@@ -54,4 +54,10 @@ export default [
     routeName: 'cadastros.painel',
     permission: 'cadastros.gerenciar',
   },
+  {
+    label: 'Usuários',
+    icon: 'manage_accounts',
+    routeName: 'usuarios.painel',
+    permission: 'usuarios.gerenciar',
+  },
 ]

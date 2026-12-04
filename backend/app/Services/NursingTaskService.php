@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\LeitosAtualizados;
 use App\Events\NursingTaskUpdated;
 use App\Models\Bed;
 use App\Models\Categoria;
@@ -73,6 +74,7 @@ class NursingTaskService
             Bed::where('id', $task->leito_id)->where('status', 'limpeza')->update([
                 'status' => 'disponivel', 'responsavel_id' => null, 'updated_at' => now(),
             ]);
+            LeitosAtualizados::publicar(); // higienização concluída: o leito voltou a ficar vago
         }
 
         return $this->publicar($task);

@@ -45,6 +45,12 @@ const routes = [
     meta: { permissao: 'cadastros.gerenciar' },
   },
   {
+    path: '/usuarios',
+    name: 'usuarios.painel',
+    component: () => import('../views/usuarios/UsuariosPainel.vue'),
+    meta: { permissao: 'usuarios.gerenciar' },
+  },
+  {
     path: '/acesso-negado',
     name: 'acesso-negado',
     component: () => import('../views/AcessoNegado.vue'),

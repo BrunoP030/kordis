@@ -11,11 +11,12 @@ use App\Http\Controllers\Api\OpcoesController;
 use App\Http\Controllers\Api\PatientController;
 use App\Http\Controllers\Api\SairController;
 use App\Http\Controllers\Api\SurgicalBookingController;
+use App\Http\Controllers\Api\UserController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/login', [AuthController::class, 'login']);
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'ativo'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
 
@@ -42,6 +43,15 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::put("/{$caminho}/{id}", [EstruturaController::class, 'update'])->whereNumber('id')->defaults('recurso', $recurso);
             Route::delete("/{$caminho}/{id}", [EstruturaController::class, 'destroy'])->whereNumber('id')->defaults('recurso', $recurso);
         }
+    });
+
+    // Cadastro de usuários e perfis de acesso (só Administrador, via permissão usuarios.gerenciar).
+    Route::middleware('permission:usuarios.gerenciar')->prefix('users')->group(function () {
+        Route::get('/', [UserController::class, 'index']);
+        Route::get('/perfis', [UserController::class, 'perfis']);
+        Route::post('/', [UserController::class, 'store']);
+        Route::put('/{user}', [UserController::class, 'update']);
+        Route::delete('/{user}', [UserController::class, 'destroy']);
     });
 
     // S.A.I.R.: análise de gargalos por andar e setor (qualquer usuário autenticado).
@@ -81,6 +91,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/clinical-records/patients', [ClinicalRecordController::class, 'pacientes'])->middleware('permission:prontuarios.visualizar');
     Route::get('/patients/{patient}/clinical-records', [ClinicalRecordController::class, 'index'])->middleware('permission:prontuarios.visualizar');
+    Route::put('/clinical-records/{clinicalRecord}', [ClinicalRecordController::class, 'update'])->middleware('permission:prontuarios.editar');
     Route::delete('/clinical-records/{clinicalRecord}', [ClinicalRecordController::class, 'destroy'])->middleware('permission:prontuarios.excluir');
     Route::post('/patients/{patient}/clinical-records', [ClinicalRecordController::class, 'store'])->middleware('permission:prontuarios.criar');
 });

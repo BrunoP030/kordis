@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Events\LeitosAtualizados;
 use App\Events\SurgicalBookingUpdated;
 use App\Models\Bed;
 use App\Models\SurgicalBooking;
@@ -114,6 +115,7 @@ class SurgicalBookingService
         $evento = $this->presenter->paraEvento($booking) + ['Excluida' => true];
 
         $booking->delete();
+        LeitosAtualizados::publicar();
 
         try {
             SurgicalBookingUpdated::dispatch($evento);
@@ -191,6 +193,7 @@ class SurgicalBookingService
         // O dado já está salvo: se o servidor de WebSocket estiver fora, só registra o erro
         // (as telas abertas se atualizam no próximo carregamento) em vez de falhar a requisição.
         $booking->load(['leito', 'leitoDestino']);
+        LeitosAtualizados::publicar(); // a cirurgia aparece/some nos cards de leito
 
         try {
             SurgicalBookingUpdated::dispatch($this->presenter->paraEvento($booking));

@@ -18,7 +18,8 @@ kordis/
 | Centro Cirúrgico | `/centro-cirurgico` | `centro-cirurgico.visualizar` | Agenda e painel das salas cirúrgicas: agendar (com leito de origem e de destino), editar, iniciar, finalizar, liberar sala e cancelar. O Administrador pode excluir agendamentos. Tempo real. |
 | Leitos | `/leitos` | `leitos.visualizar` | Acompanhamento de leitos (vago / ocupado / higienização / cirurgia) com busca e filtros por andar e setor, troca de status e a situação da cirurgia ligada a cada leito. |
 | Cadastro | `/cadastros` | `cadastros.gerenciar` | Grid com inserir, editar e excluir dos cadastros de apoio: cargos, funcionários, especialidades, prioridades, categorias, tipos de prontuário, alergias, pacientes e alergias dos pacientes. Campos FK viram combobox só com registros ativos; campos 0/1 viram Sim/Não (padrão Sim). |
-| Prontuários | `/prontuarios` | `prontuarios.visualizar` | Busca de pacientes (só consulta o servidor quando há texto digitado) e histórico clínico em linha do tempo, com filtro por tipo. **Novo Registro** (`prontuarios.criar`) registra evolução, prescrição, exame, procedimento ou alta; o Administrador (`prontuarios.excluir`) pode excluir registros. |
+| Prontuários | `/prontuarios` | `prontuarios.visualizar` | Busca de pacientes (só consulta o servidor quando há texto digitado) e histórico clínico em linha do tempo, com filtro por tipo. **Novo Registro** (`prontuarios.criar`) registra evolução, prescrição, exame, procedimento ou alta; quem tem `prontuarios.editar` corrige um registro pelo botão de edição (a linha do tempo mostra "editado"); o Administrador (`prontuarios.excluir`) pode excluir registros. |
+| Usuários | `/usuarios` | `usuarios.gerenciar` | Cadastro de logins pela interface: nome, e-mail, senha, perfis, funcionário vinculado e ativo/inativo. Usuário inativo não entra e perde a sessão na próxima requisição; não é possível excluir ou desativar a si mesmo. |
 
 > O módulo de Chat Interno foi removido do escopo e não será implementado por enquanto.
 
@@ -45,6 +46,7 @@ Eventos transmitidos por broadcasting (Reverb) e consumidos no frontend por `ser
 
 - `NursingTaskUpdated` → canais `tarefas` e `tarefas.higienizacao`
 - `SurgicalBookingUpdated` → canal `centro-cirurgico`
+- `LeitosAtualizados` → canal `leitos` (`leitos.atualizados`): aviso sem dados de paciente; a tela de Leitos recarrega a lista pelo endpoint autenticado. Disparado ao trocar o status do leito, concluir higienização, publicar/excluir cirurgia e alterar andares, setores ou leitos no Cadastro. A tela ainda consulta o servidor a cada 60 s como reserva.
 
 A autorização dos canais está em `backend/routes/channels.php`. O perfil `limpeza` só recebe os cards de higienização.
 
@@ -77,7 +79,9 @@ Autenticação via Laravel Sanctum. Todas as rotas abaixo exigem `auth:sanctum` 
 | GET/POST/PUT | `/api/surgical-rooms[/{id}]` | Salas cirúrgicas |
 | GET · PUT | `/api/beds` · `/api/beds/{id}/status` | Leitos |
 | GET/POST · PUT · DELETE | `/api/nursing-tasks` · `/api/nursing-tasks/{id}[/status]` | Tarefas de enfermagem; a exclusão exige `tarefas.excluir` |
+| PUT | `/api/clinical-records/{id}` | Edita um registro clínico (`prontuarios.editar`) |
 | DELETE | `/api/clinical-records/{id}` | Exclui um registro clínico (`prontuarios.excluir`) |
+| GET/POST/PUT/DELETE · GET | `/api/users[/{id}]` · `/api/users/perfis` | Usuários e perfis disponíveis (`usuarios.gerenciar`) |
 | GET | `/api/sair/status` | Análise da S.A.I.R. (qualquer usuário autenticado) |
 | GET | `/api/inicio` | Dados da tela Início |
 | GET/POST/PUT/DELETE | `/api/floors`, `/api/sectors`, `/api/beds` | Andares, setores e leitos (`cadastros.gerenciar`) |
@@ -177,6 +181,22 @@ php artisan queue:work
 ```
 
 **S.A.I.R. com IA:** crie uma chave em console.anthropic.com (a API é cobrada à parte de qualquer assinatura do claude.ai) e coloque em `ANTHROPIC_API_KEY` no `.env`. As demais variáveis (`SAIR_AI_*`) já vêm com o padrão no `.env.example`. No Windows, o PHP precisa de um bundle de certificados para falar com a API: baixe `cacert.pem` (curl.se/ca/cacert.pem) e aponte `curl.cainfo` e `openssl.cafile` para ele no `php.ini`. Nunca versione o `.env`.
+
+### Testes
+
+**Backend** (PHPUnit; usa um banco PostgreSQL separado, `kordis_test`, recriado a cada teste):
+```bash
+createdb kordis_test      # uma vez; usuário e senha são os mesmos do .env
+cd backend
+php vendor/bin/phpunit
+```
+A IA é simulada (`Http::fake`) e o broadcast é desligado, então nada sai da máquina.
+
+**Frontend** (Vitest + jsdom):
+```bash
+cd frontend
+npm test
+```
 
 ### Frontend
 ```bash
