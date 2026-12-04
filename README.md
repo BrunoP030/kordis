@@ -234,11 +234,3 @@ Definidos em `frontend/src/style.css`. **Sempre use as variáveis, nunca hex dir
 4. **Menu:** em `frontend/src/config/navigation.js` (`label`, `icon`, `routeName`, `permission`). A sidebar mostra o item só para quem tem a permissão.
 
 Se houver backend: `Migration` → `Model` → `Request` → `Service` → `Presenter` → `Controller` → rota em `routes/api.php` com `->middleware('permission:...')`. No frontend: `Service` + `Presenter` (composable) + View.
-
-## Próximos passos
-
-- Edição de registros clínicos (permissão `prontuarios.editar` já existe, sem endpoint).
-- Broadcast dos leitos (hoje a tela de Leitos acompanha o Centro Cirúrgico em tempo real e consulta o servidor a cada 30 s para o restante).
-- Cadastro de usuários (login e perfis) pela interface; hoje só pelo seeder.
-- Testes automatizados de backend e frontend.
-- Chat Interno: fora do escopo atual.
