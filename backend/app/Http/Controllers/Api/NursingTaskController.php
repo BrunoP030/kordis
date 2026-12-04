@@ -35,6 +35,13 @@ class NursingTaskController extends Controller
         return response()->json($this->presenter->paraCard($task));
     }
 
+    public function destroy(NursingTask $nursingTask): JsonResponse
+    {
+        $this->service->excluir($nursingTask);
+
+        return response()->json(null, 204);
+    }
+
     public function atualizarStatus(Request $request, NursingTask $nursingTask): JsonResponse
     {
         // A equipe de limpeza só mexe nos cards de higienização.

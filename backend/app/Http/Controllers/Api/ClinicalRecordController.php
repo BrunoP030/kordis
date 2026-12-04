@@ -19,8 +19,13 @@ class ClinicalRecordController extends Controller
     {
         $busca = trim((string) $request->query('busca', ''));
 
+        // Sem busca não traz ninguém: a lista só é consultada conforme o que for pesquisado.
+        if (mb_strlen($busca) < 2) {
+            return response()->json([]);
+        }
+
         $pacientes = Patient::query()
-            ->when($busca !== '', fn ($q) => $q->where('nome_completo', 'ilike', "%{$busca}%"))
+            ->where('nome_completo', 'ilike', "%{$busca}%")
             ->orderBy('nome_completo')
             ->with('pacienteAlergias.alergia')
             ->limit(50)
@@ -38,6 +43,13 @@ class ClinicalRecordController extends Controller
             'Paciente' => $this->presenter->paraPaciente($patient),
             'Registros' => $this->presenter->paraHistorico($registros),
         ]);
+    }
+
+    public function destroy(ClinicalRecord $clinicalRecord): JsonResponse
+    {
+        $clinicalRecord->delete();
+
+        return response()->json(null, 204);
     }
 
     public function store(ClinicalRecordRequest $request, Patient $patient): JsonResponse

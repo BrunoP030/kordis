@@ -311,8 +311,8 @@ class SairAiService
                 ->timeout(25)
                 ->post(config('services.sair.anthropic_url'), [
                     'model' => config('services.sair.model'),
+                    // Sem 'temperature': o Haiku 5.5 a recusa (parâmetro obsoleto neste modelo).
                     'max_tokens' => config('services.sair.max_tokens'),
-                    'temperature' => 0.2,
                     'system' => $this->promptDoSistema() . "\n\nResponda SOMENTE com um objeto JSON válido, sem texto antes ou depois, neste esquema:\n"
                         . json_encode($this->esquemaResposta(), JSON_UNESCAPED_UNICODE),
                     'messages' => [['role' => 'user', 'content' => json_encode($entrada, JSON_UNESCAPED_UNICODE)]],
@@ -397,7 +397,7 @@ class SairAiService
         return <<<'PROMPT'
 Você é a S.A.I.R., assistente de operações de um hospital. Recebe, em JSON, indicadores atuais por Andar e Setor
 (só setores com movimentação; campo ausente = 0): leitos, ocupados, ocupacao_pct, aguard_higienizacao,
-higienizacao_atrasada (leitos esperando limpeza além de limite_higienizacao_min), maior_espera_min,
+higienizacao_atrasada (leitos esperando limpeza além de limite_higienizacao_min), maior_espera_min (em minutos; valores muito altos são reais: leito parado há dias, cite em horas/dias),
 tarefas_pendentes do Kanban e cirurgias_atrasadas. Integração com o Centro Cirúrgico: em_cirurgia (pacientes
 que saíram do leito para a cirurgia), reservados_cirurgia (leitos de destino reservados para o pós-operatório
 nas próximas janela_cirurgia_h horas), destino_indisponivel (reservas cujo leito de destino já está ocupado, ou

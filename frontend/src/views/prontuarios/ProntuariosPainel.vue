@@ -11,10 +11,12 @@ import opcoesService from '../../services/opcoesService'
 const auth = useAuthStore()
 // Apenas médicos/cirurgiões (prontuarios.criar) veem o botão e o formulário de inserção.
 const podeCriar = computed(() => auth.tem('prontuarios.criar'))
+// Só o Administrador exclui registros (o backend valida de novo).
+const podeExcluir = computed(() => auth.tem('prontuarios.excluir'))
 
 const {
   pacientes, paciente, registros, carregandoPacientes, carregandoHistorico, erro,
-  buscarPacientes, selecionarPaciente, criarRegistro,
+  buscarPacientes, selecionarPaciente, criarRegistro, excluirRegistro, pesquisou,
 } = useClinicalRecordPresenter()
 
 // Tipos vêm da tabela tipos_prontuario (só os com status 1 = Sim); o ícone é escolhido pelo nome.
@@ -55,6 +57,21 @@ const filtroTipo = ref('todos')
 const registrosFiltrados = computed(() =>
   filtroTipo.value === 'todos' ? registros.value : registros.value.filter((r) => r.Tipo === filtroTipo.value)
 )
+
+// ---------- Exclusão de registro (Administrador) ----------
+const dlgExcluir = ref(null)
+const aExcluir = ref(null)
+const erroExcluir = ref('')
+function pedirExclusao(registro) {
+  aExcluir.value = registro
+  erroExcluir.value = ''
+  dlgExcluir.value?.show()
+}
+async function confirmarExclusao() {
+  const r = await excluirRegistro(aExcluir.value.Id)
+  if (r.ok) dlgExcluir.value?.hide()
+  else erroExcluir.value = r.erro
+}
 
 // ---------- Modal "Novo Registro / Evolução Clínica" ----------
 const dialogo = ref(null)
@@ -107,7 +124,8 @@ async function salvar() {
           <input v-model="busca" type="search" placeholder="Buscar paciente por nome" @input="aoDigitar" />
         </label>
 
-        <p v-if="!carregandoPacientes && !pacientes.length" class="vazio-lista">Nenhum paciente encontrado.</p>
+        <p v-if="!pesquisou" class="vazio-lista">Digite o nome do paciente (mín. 2 letras) para pesquisar.</p>
+        <p v-else-if="!carregandoPacientes && !pacientes.length" class="vazio-lista">Nenhum paciente encontrado.</p>
 
         <ul class="lista">
           <li v-for="p in pacientes" :key="p.Id">
@@ -172,6 +190,14 @@ async function salvar() {
                 <header class="registro-topo">
                   <span class="registro-tipo">{{ r.TipoNome }}</span>
                   <time :datetime="r.CriadoEm">{{ formataData(r.CriadoEm) }}</time>
+                  <button
+                    v-if="podeExcluir"
+                    type="button"
+                    class="registro-excluir"
+                    title="Excluir registro"
+                    aria-label="Excluir registro"
+                    @click="pedirExclusao(r)"
+                  ><span class="material-icons" aria-hidden="true">delete</span></button>
                 </header>
                 <h3 class="registro-titulo">{{ r.Titulo }}</h3>
                 <p class="registro-descricao">{{ r.Descricao }}</p>
@@ -182,6 +208,24 @@ async function salvar() {
         </template>
       </div>
     </div>
+
+    <ejs-dialog
+      v-if="podeExcluir"
+      ref="dlgExcluir"
+      header="Excluir registro clínico"
+      width="420px"
+      :visible="false"
+      :isModal="true"
+      :showCloseIcon="true"
+      :closeOnEscape="true"
+    >
+      <p>Excluir o registro <strong>{{ aExcluir?.Titulo }}</strong> de {{ paciente?.Nome }}? Esta ação não pode ser desfeita.</p>
+      <p v-if="erroExcluir" class="erro" role="alert">{{ erroExcluir }}</p>
+      <div class="acoes">
+        <ejs-button type="button" @click="dlgExcluir?.hide()">Cancelar</ejs-button>
+        <ejs-button type="button" :is-primary="true" @click="confirmarExclusao">Excluir</ejs-button>
+      </div>
+    </ejs-dialog>
 
     <ejs-dialog
       v-if="podeCriar"
@@ -336,6 +380,11 @@ async function salvar() {
 .marcador .material-icons { font-size: 18px; }
 .registro-corpo { flex: 1; padding: 12px 14px; border: 1px solid var(--kordis-border); border-radius: 8px; }
 .registro-topo { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--kordis-text-secondary); }
+.registro-topo { align-items: center; }
+.registro-topo time { margin-left: auto; }
+.registro-excluir { display: flex; margin-left: 8px; padding: 2px; color: var(--kordis-text-secondary); background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.registro-excluir:hover { color: #b91c1c; background: #fee2e2; }
+.registro-excluir .material-icons { font-size: 18px; }
 .registro-tipo { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--kordis-teal-500); }
 .registro-titulo { margin: 4px 0; font-size: 15px; color: var(--kordis-navy-900); }
 .registro-descricao { margin: 0; font-size: 14px; white-space: pre-wrap; color: var(--kordis-text-primary); }

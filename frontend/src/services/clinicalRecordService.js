@@ -12,6 +12,10 @@ export default {
     return data
   },
 
+  async excluir(registroId) {
+    await api.delete(`/clinical-records/${registroId}`)
+  },
+
   async criar(pacienteId, dados) {
     const { data } = await api.post(`/patients/${pacienteId}/clinical-records`, dados)
     return data

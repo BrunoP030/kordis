@@ -51,7 +51,7 @@ return [
         'anthropic_url' => env('SAIR_AI_ANTHROPIC_URL', 'https://api.anthropic.com/v1/messages'),
         'api_url' => env('SAIR_AI_API_URL', 'https://api.openai.com/v1/chat/completions'),
         'model' => env('SAIR_AI_MODEL', env('SAIR_AI_PROVIDER', 'anthropic') === 'anthropic' ? 'claude-haiku-5-5' : 'gpt-4o-mini'),
-        'max_tokens' => (int) env('SAIR_AI_MAX_TOKENS', 2048),
+        'max_tokens' => (int) env('SAIR_AI_MAX_TOKENS', 4096),
         // Mesma situação => mesma análise: a resposta fica em cache até os indicadores mudarem (segundos).
         'cache_ttl' => (int) env('SAIR_AI_CACHE_TTL', 1800),
         // No máximo uma chamada à API a cada N segundos, mesmo se os dados mudarem muito rápido.

@@ -16,6 +16,10 @@ export default {
     return data
   },
 
+  async excluir(id) {
+    await api.delete(`/nursing-tasks/${id}`)
+  },
+
   async atualizarStatus(id, status) {
     const { data } = await api.put(`/nursing-tasks/${id}/status`, { status })
     return data

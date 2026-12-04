@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import {
   KanbanComponent as EjsKanban,
   ColumnsDirective as EColumns,
@@ -15,17 +15,76 @@ import { useNursingTaskPresenter } from '../../presenters/useNursingTaskPresente
 import opcoesService from '../../services/opcoesService'
 
 const auth = useAuthStore()
-const { tarefas, carregando, erro, moverTarefa, criarTarefa, editarTarefa } = useNursingTaskPresenter()
+const { tarefas, carregando, erro, moverTarefa, criarTarefa, editarTarefa, excluirTarefa } = useNursingTaskPresenter()
 
 // Só quem tem a permissão (enfermeiros e administrador; o backend valida de novo) cria e edita atividades.
 const podeEditar = computed(() => auth.tem('tarefas.criar'))
+
+// Só o Administrador exclui atividades (a enfermagem nem vê o botão; o backend valida de novo).
+const podeExcluir = computed(() => auth.tem('tarefas.excluir'))
+
+// ---------- Busca e filtro por andar ----------
+const busca = ref('')
+const filtroAndar = ref('todos')
+const SEM_ANDAR = 'Sem leito'
+const andares = ref([])
+onMounted(async () => {
+  try {
+    andares.value = (await opcoesService.cadastros()).Andares ?? []
+  } catch {
+    // Sem a lista, os botões saem dos andares presentes nas atividades.
+  }
+})
+
+// Sem acento e sem diferença de maiúsculas: "higienizacao" acha "Higienização".
+const normalizar = (t) => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+
+const tarefasBuscadas = computed(() => {
+  const termo = normalizar(busca.value).trim()
+  if (!termo) return tarefas.value
+  return tarefas.value.filter((t) =>
+    [t.Titulo, t.Descricao, t.Leito, t.Setor, t.Andar, t.Responsavel, t.Categoria, t.Paciente].some((c) => normalizar(c).includes(termo))
+  )
+})
+
+// Um botão por andar do hospital (cadastro), mais "Sem leito" quando houver atividade sem andar.
+const opcoesAndar = computed(() => {
+  const nomes = andares.value.map((a) => a.Nome)
+  for (const t of tarefas.value) if (t.Andar && !nomes.includes(t.Andar)) nomes.push(t.Andar)
+  if (tarefas.value.some((t) => !t.Andar)) nomes.push(SEM_ANDAR)
+  return nomes
+})
+const contagemAndar = computed(() => {
+  const mapa = { todos: tarefasBuscadas.value.length }
+  for (const nome of opcoesAndar.value) mapa[nome] = 0
+  for (const t of tarefasBuscadas.value) mapa[t.Andar ?? SEM_ANDAR] += 1
+  return mapa
+})
+const tarefasFiltradas = computed(() =>
+  filtroAndar.value === 'todos' ? tarefasBuscadas.value : tarefasBuscadas.value.filter((t) => (t.Andar ?? SEM_ANDAR) === filtroAndar.value)
+)
+
+// ---------- Exclusão (Administrador) ----------
+const dlgExcluir = ref(null)
+const aExcluir = ref(null)
+const erroExcluir = ref('')
+function pedirExclusao(card) {
+  aExcluir.value = card
+  erroExcluir.value = ''
+  dlgExcluir.value?.show()
+}
+async function confirmarExclusao() {
+  const r = await excluirTarefa(aExcluir.value.Id)
+  if (r.ok) dlgExcluir.value?.hide()
+  else erroExcluir.value = r.erro
+}
 
 const kanban = ref(null)
 const cardSettings = { headerField: 'Id', template: 'cardTemplate' }
 
 // "1 item" / "4 itens" no cabeçalho de cada coluna.
 function rotuloContagem(status) {
-  const total = tarefas.value.filter((t) => t.Status === status).length
+  const total = tarefasFiltradas.value.filter((t) => t.Status === status).length
   return `${total} ${total === 1 ? 'item' : 'itens'}`
 }
 const STATUS_TAREFA = [
@@ -190,7 +249,38 @@ async function salvar() {
       </ejs-button>
     </header>
 
+    <div class="barra">
+      <label class="busca">
+        <span class="material-icons busca-icone" aria-hidden="true">search</span>
+        <input
+          v-model="busca"
+          class="busca-input"
+          type="search"
+          placeholder="Buscar por título, leito, setor, andar, responsável ou categoria"
+          aria-label="Buscar atividades"
+        />
+        <button v-if="busca" type="button" class="busca-limpar" aria-label="Limpar busca" @click="busca = ''">
+          <span class="material-icons" aria-hidden="true">close</span>
+        </button>
+      </label>
+
+      <div class="filtros" role="group" aria-label="Filtrar atividades por andar">
+        <button class="filtro" :class="{ ativo: filtroAndar === 'todos' }" type="button" @click="filtroAndar = 'todos'">
+          Todos <span class="contagem">{{ contagemAndar.todos }}</span>
+        </button>
+        <button
+          v-for="nome in opcoesAndar"
+          :key="nome"
+          class="filtro"
+          :class="{ ativo: filtroAndar === nome }"
+          type="button"
+          @click="filtroAndar = nome"
+        >{{ nome }} <span class="contagem">{{ contagemAndar[nome] }}</span></button>
+      </div>
+    </div>
+
     <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
+    <p v-if="!carregando && tarefas.length && !tarefasFiltradas.length" class="carregando">Nenhuma atividade encontrada com esses filtros.</p>
     <p v-if="carregando" class="carregando">Carregando atividades...</p>
 
     <!-- Em telas estreitas o quadro rola na horizontal em vez de espremer as colunas. -->
@@ -198,7 +288,7 @@ async function salvar() {
     <ejs-kanban
       ref="kanban"
       keyField="Status"
-      :dataSource="tarefas"
+      :dataSource="tarefasFiltradas"
       :cardSettings="cardSettings"
       locale="pt-BR"
       :allowDragAndDrop="true"
@@ -242,6 +332,16 @@ async function salvar() {
               @click.stop="abrirModal(data)"
             >
               <span class="material-icons" aria-hidden="true">edit</span>
+            </button>
+            <button
+              v-if="podeExcluir"
+              type="button"
+              class="tarefa-editar tarefa-excluir"
+              title="Excluir atividade"
+              aria-label="Excluir atividade"
+              @click.stop="pedirExclusao(data)"
+            >
+              <span class="material-icons" aria-hidden="true">delete</span>
             </button>
           </header>
 
@@ -355,6 +455,27 @@ async function salvar() {
       </form>
     </ejs-dialog>
 
+    <ejs-dialog
+      v-if="podeExcluir"
+      ref="dlgExcluir"
+      header="Excluir atividade"
+      width="420px"
+      :visible="false"
+      :isModal="true"
+      :showCloseIcon="true"
+      :closeOnEscape="true"
+    >
+      <p>Excluir a atividade <strong>{{ aExcluir?.Titulo }}</strong>? Esta ação não pode ser desfeita.</p>
+      <p v-if="aExcluir?.Categoria === 'Higienização'" class="aviso-exclusao">
+        O leito {{ aExcluir.Leito }} continua aguardando higienização; só a pendência do painel é removida.
+      </p>
+      <p v-if="erroExcluir" class="erro" role="alert">{{ erroExcluir }}</p>
+      <div class="acoes">
+        <ejs-button type="button" @click="dlgExcluir?.hide()">Cancelar</ejs-button>
+        <ejs-button type="button" :is-primary="true" @click="confirmarExclusao">Excluir</ejs-button>
+      </div>
+    </ejs-dialog>
+
   </section>
 </template>
 
@@ -394,6 +515,30 @@ async function salvar() {
 .carregando {
   color: var(--kordis-text-secondary);
 }
+
+/* ---------- Busca e filtro por andar ---------- */
+.barra { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.busca {
+  display: flex; align-items: center; gap: 8px; flex: 1 1 320px; max-width: 520px; padding: 0 12px;
+  background: #fff; border: 1px solid var(--kordis-border); border-radius: 999px; box-shadow: 0 1px 2px rgb(15 23 42 / 6%);
+}
+.busca:focus-within { border-color: var(--kordis-navy-800); box-shadow: 0 0 0 3px rgb(30 58 138 / 15%); }
+.busca-icone { color: var(--kordis-text-secondary); font-size: 20px; }
+.busca-input { flex: 1; min-width: 0; padding: 9px 0; font: inherit; font-size: 13px; color: var(--kordis-text-primary); background: none; border: 0; outline: none; }
+.busca-input::-webkit-search-cancel-button { display: none; }
+.busca-limpar { display: flex; padding: 2px; color: var(--kordis-text-secondary); background: none; border: 0; border-radius: 50%; cursor: pointer; }
+.busca-limpar:hover { background: var(--kordis-bg-sidebar); }
+.busca-limpar .material-icons { font-size: 18px; }
+.filtros { display: flex; flex-wrap: wrap; gap: 8px; }
+.filtro {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; font: inherit; font-size: 13px;
+  color: var(--kordis-text-secondary); background: var(--kordis-bg-page); border: 1px solid var(--kordis-border);
+  border-radius: 999px; cursor: pointer;
+}
+.filtro.ativo { color: var(--kordis-text-on-navy); background: var(--kordis-navy-800); border-color: var(--kordis-navy-800); }
+.contagem { font-weight: 700; }
+.tarefa-excluir:hover { color: #b91c1c; background: #fee2e2; }
+.aviso-exclusao { padding: 8px 10px; font-size: 12px; background: #fef3c7; border-left: 3px solid #f59e0b; border-radius: 4px; }
 
 /* ---------- Card ---------- */
 .tarefa {

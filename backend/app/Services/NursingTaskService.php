@@ -6,8 +6,10 @@ use App\Events\NursingTaskUpdated;
 use App\Models\Bed;
 use App\Models\Categoria;
 use App\Models\NursingTask;
+use App\Models\Funcionario;
 use App\Models\Prioridade;
 use App\Models\User;
+use App\Support\SimNao;
 use App\Presenters\NursingTaskPresenter;
 use Illuminate\Support\Collection;
 
@@ -86,7 +88,38 @@ class NursingTaskService
                 'prioridade_id' => Prioridade::where('nome', Prioridade::MEDIA)->value('id'),
                 'categoria_id' => Categoria::idPorNome(Categoria::HIGIENIZACAO),
                 'leito_id' => $leito->id,
+                // Já nasce com a equipe de limpeza como responsável (inclusive quando vem do Centro Cirúrgico).
+                'responsavel_id' => $this->responsavelDaLimpeza(),
             ]);
+    }
+
+    /** Funcionário ativo da equipe de limpeza: o do usuário com perfil "limpeza" ou, na falta, o de cargo "limpeza". */
+    private function responsavelDaLimpeza(): ?int
+    {
+        $doUsuario = User::role('limpeza')->whereNotNull('funcionario_id')
+            ->whereHas('funcionario', fn ($q) => $q->where('ativo', SimNao::SIM))
+            ->orderBy('id')->value('funcionario_id');
+
+        return $doUsuario ?? Funcionario::query()
+            ->where('ativo', SimNao::SIM)
+            ->whereHas('cargo', fn ($q) => $q->where('nome', 'ilike', '%limpeza%'))
+            ->orderBy('id')->value('id');
+    }
+
+    /** Remove a atividade e avisa as telas abertas para tirarem o card. */
+    public function excluir(NursingTask $task): void
+    {
+        $task->load(self::RELACOES);
+        $card = $this->presenter->paraCard($task) + ['Excluida' => true];
+        $categoria = (string) $task->categoria?->nome;
+
+        $task->delete();
+
+        try {
+            NursingTaskUpdated::dispatch($card, $categoria);
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /** Leito liberado por outro caminho: encerra a tarefa de higienização que ficou aberta. */

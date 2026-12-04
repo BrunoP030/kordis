@@ -34,6 +34,11 @@ export function useNursingTaskPresenter() {
 
   // Insere ou substitui o card, sem recarregar a lista.
   function aplicarTarefa(tarefa) {
+    // Card excluído (por outro usuário ou por este): sai do quadro.
+    if (tarefa.Excluida) {
+      tarefas.value = tarefas.value.filter((t) => t.Id !== tarefa.Id)
+      return
+    }
     tarefas.value = tarefas.value.some((t) => t.Id === tarefa.Id)
       ? tarefas.value.map((t) => (t.Id === tarefa.Id ? tarefa : t))
       : [...tarefas.value, tarefa]
@@ -71,6 +76,17 @@ export function useNursingTaskPresenter() {
   const criarTarefa = (dados) => enviar(() => nursingTaskService.criar(dados), 'Não foi possível criar a atividade.')
   const editarTarefa = (id, dados) => enviar(() => nursingTaskService.atualizar(id, dados), 'Não foi possível salvar a atividade.')
 
+  // Retorna { ok: true } ou { ok: false, erro }.
+  async function excluirTarefa(id) {
+    try {
+      await nursingTaskService.excluir(id)
+      tarefas.value = tarefas.value.filter((t) => t.Id !== id)
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, erro: e.response?.data?.message ?? 'Não foi possível excluir a atividade.' }
+    }
+  }
+
   onMounted(() => {
     carregar()
     obterEcho()?.private(canal).listen('.tarefa.atualizada', (evento) => aplicarTarefa(evento.tarefa))
@@ -80,5 +96,5 @@ export function useNursingTaskPresenter() {
     obterEcho()?.leave(canal)
   })
 
-  return { tarefas: tarefasVisiveis, carregando, erro, moverTarefa, criarTarefa, editarTarefa }
+  return { tarefas: tarefasVisiveis, carregando, erro, moverTarefa, criarTarefa, editarTarefa, excluirTarefa }
 }

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Bed;
 use App\Models\Categoria;
 use App\Models\Especialidade;
+use App\Models\Floor;
 use App\Models\Funcionario;
 use App\Models\Patient;
 use App\Models\Prioridade;
@@ -39,6 +40,9 @@ class OpcoesController extends Controller
                     ? Identificador::paciente($l->paciente)
                     : null,
             ]),
+            // Andares ativos, para os filtros do Painel e dos Leitos.
+            'Andares' => Floor::where('ativo', SimNao::SIM)->orderBy('numero_andar')->get()
+                ->map(fn (Floor $a) => ['Id' => $a->id, 'Nome' => $a->nome, 'Numero' => $a->numero_andar]),
             // Responsável das atividades: funcionários ativos (1 = Sim), com o cargo para diferenciar homônimos.
             'Funcionarios' => Funcionario::with('cargo')->where('ativo', SimNao::SIM)->orderBy('nome_completo')->get()
                 ->map(fn (Funcionario $f) => [

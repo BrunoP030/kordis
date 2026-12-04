@@ -25,10 +25,12 @@ provide('schedule', [Day])
 
 const auth = useAuthStore()
 const podeGerenciar = computed(() => auth.tem('centro-cirurgico.gerenciar'))
+// Só o Administrador exclui um agendamento (o backend valida de novo).
+const podeExcluir = computed(() => auth.tem('centro-cirurgico.excluir'))
 const {
   data, reservas, cirurgias, salas, todasSalas, resumo, carregando, erro,
   mudarDia, irParaHoje, definirData,
-  criarCirurgia, atualizarCirurgia, executarAcao, criarSala, alternarSala,
+  criarCirurgia, atualizarCirurgia, executarAcao, excluirCirurgia, criarSala, alternarSala,
 } = useSurgicalBoardPresenter()
 
 // ---------- Catálogos ----------
@@ -374,6 +376,7 @@ const acaoEmCurso = ref(false)
 const erroAcao = ref(null)
 const cancelando = ref(false)
 const motivo = ref('')
+const excluindo = ref(false)
 
 // Sempre lê a versão mais recente (atualizada em tempo real pelo broadcast).
 const detalhe = computed(() => cirurgias.value.find((c) => c.Id === detalheId.value) ?? null)
@@ -384,6 +387,7 @@ function abrirDetalhes(cirurgia) {
   detalheId.value = cirurgia.Id
   erroAcao.value = null
   cancelando.value = false
+  excluindo.value = false
   motivo.value = ''
   dlgDetalhes.value?.show()
 }
@@ -406,6 +410,15 @@ async function confirmarCancelamento() {
     return
   }
   if (await rodarAcao('cancelar', { motivo: motivo.value.trim() })) dlgDetalhes.value?.hide()
+}
+
+async function confirmarExclusao() {
+  acaoEmCurso.value = true
+  erroAcao.value = null
+  const r = await excluirCirurgia(detalheId.value)
+  acaoEmCurso.value = false
+  if (r.ok) dlgDetalhes.value?.hide()
+  else erroAcao.value = r.erro
 }
 
 // ---------- Cadastro de salas ----------
@@ -868,6 +881,21 @@ async function trocarSala(sala) {
             Liberar sala (limpeza concluída)
           </ejs-button>
         </div>
+
+        <div v-if="podeExcluir && !cancelando" class="exclusao">
+          <template v-if="excluindo">
+            <p class="exclusao-aviso">
+              Excluir este agendamento definitivamente? Ele some da agenda e o leito de destino é liberado. Esta ação não pode ser desfeita.
+            </p>
+            <div class="acoes">
+              <ejs-button :disabled="acaoEmCurso" @click="excluindo = false">Voltar</ejs-button>
+              <ejs-button class="e-danger" :disabled="acaoEmCurso" @click="confirmarExclusao">Excluir definitivamente</ejs-button>
+            </div>
+          </template>
+          <ejs-button v-else class="e-danger e-outline" :disabled="acaoEmCurso" @click="excluindo = true">
+            <span class="material-icons" aria-hidden="true">delete</span> Excluir agendamento
+          </ejs-button>
+        </div>
         </template>
       </div>
     </ejs-dialog>
@@ -1219,4 +1247,8 @@ async function trocarSala(sala) {
 .sala-cabecalho-total { margin-left: auto; font-size: 11px; color: var(--kordis-text-secondary); white-space: nowrap; }
 .reserva-linha { display: flex; align-items: center; gap: 4px; font-size: 11px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reserva-linha .material-icons { font-size: 13px; flex: none; opacity: 0.8; }
+.exclusao { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--kordis-border); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.exclusao .material-icons { font-size: 16px; margin-right: 4px; vertical-align: middle; }
+.exclusao-aviso { margin: 0; padding: 8px 10px; font-size: 12px; background: #fee2e2; border-left: 3px solid #dc2626; border-radius: 4px; }
+.exclusao .acoes { align-self: stretch; }
 </style>

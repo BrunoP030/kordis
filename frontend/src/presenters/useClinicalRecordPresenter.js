@@ -1,4 +1,4 @@
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
 import clinicalRecordService from '../services/clinicalRecordService'
 
 export function useClinicalRecordPresenter() {
@@ -9,7 +9,15 @@ export function useClinicalRecordPresenter() {
   const carregandoHistorico = ref(false)
   const erro = ref(null)
 
+  // Só consulta o servidor quando há o que pesquisar: sem busca, nenhum paciente é carregado.
+  const MIN_BUSCA = 2
+  const pesquisou = ref(false)
   async function buscarPacientes(busca = '') {
+    pesquisou.value = busca.length >= MIN_BUSCA
+    if (!pesquisou.value) {
+      pacientes.value = []
+      return
+    }
     carregandoPacientes.value = true
     erro.value = null
     try {
@@ -53,10 +61,19 @@ export function useClinicalRecordPresenter() {
     }
   }
 
-  onMounted(() => buscarPacientes())
+  // Retorna { ok: true } ou { ok: false, erro }.
+  async function excluirRegistro(id) {
+    try {
+      await clinicalRecordService.excluir(id)
+      registros.value = registros.value.filter((r) => r.Id !== id)
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, erro: e.response?.data?.message ?? 'Não foi possível excluir o registro.' }
+    }
+  }
 
   return {
     pacientes, paciente, registros, carregandoPacientes, carregandoHistorico, erro,
-    buscarPacientes, selecionarPaciente, criarRegistro,
+    buscarPacientes, selecionarPaciente, criarRegistro, excluirRegistro, pesquisou,
   }
 }

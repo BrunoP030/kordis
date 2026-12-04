@@ -104,6 +104,11 @@ export function useSurgicalBoardPresenter() {
 
   // Atualiza só a cirurgia afetada (insere, substitui ou remove do dia), sem recarregar a lista.
   function aplicarEvento(cirurgia) {
+    // Agendamento excluído (por outro usuário ou por este): sai da agenda.
+    if (cirurgia.Excluida) {
+      brutas.value = brutas.value.filter((c) => c.Id !== cirurgia.Id)
+      return
+    }
     const existe = brutas.value.some((c) => c.Id === cirurgia.Id)
     if (!cirurgia.StartTime.startsWith(data.value)) {
       if (existe) brutas.value = brutas.value.filter((c) => c.Id !== cirurgia.Id)
@@ -142,6 +147,17 @@ export function useSurgicalBoardPresenter() {
 
   const executarAcao = (id, acao, corpo) =>
     executar(() => surgicalBookingService.executarAcao(id, acao, corpo), 'Não foi possível executar a ação.')
+
+  // Retorna { ok: true } ou { ok: false, erro }.
+  async function excluirCirurgia(id) {
+    try {
+      await surgicalBookingService.excluir(id)
+      brutas.value = brutas.value.filter((c) => c.Id !== id)
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, erro: e.response?.data?.message ?? 'Não foi possível excluir o agendamento.' }
+    }
+  }
 
   async function criarSala(dados) {
     try {
@@ -199,6 +215,6 @@ export function useSurgicalBoardPresenter() {
   return {
     data, cirurgias, reservas, salas, todasSalas, resumo, carregando, erro,
     mudarDia, irParaHoje, definirData,
-    criarCirurgia, atualizarCirurgia, executarAcao, criarSala, alternarSala,
+    criarCirurgia, atualizarCirurgia, executarAcao, excluirCirurgia, criarSala, alternarSala,
   }
 }

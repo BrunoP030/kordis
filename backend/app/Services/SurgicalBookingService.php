@@ -107,6 +107,21 @@ class SurgicalBookingService
         return $this->publicar($booking->refresh());
     }
 
+    /** Remove o agendamento (só o Administrador) e avisa as telas abertas (Leitos inclusive). */
+    public function excluir(SurgicalBooking $booking): void
+    {
+        $booking->load(['leito', 'leitoDestino']);
+        $evento = $this->presenter->paraEvento($booking) + ['Excluida' => true];
+
+        $booking->delete();
+
+        try {
+            SurgicalBookingUpdated::dispatch($evento);
+        } catch (\Throwable $e) {
+            report($e);
+        }
+    }
+
     public function criarSala(array $dados): SurgicalRoom
     {
         return SurgicalRoom::create($dados)->load('especialidade');

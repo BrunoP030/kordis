@@ -42,6 +42,13 @@ class SurgicalBookingController extends Controller
         return $this->evento($this->service->atualizar($surgicalBooking, $request->validated()));
     }
 
+    public function destroy(SurgicalBooking $surgicalBooking): JsonResponse
+    {
+        $this->service->excluir($surgicalBooking);
+
+        return response()->json(null, 204);
+    }
+
     public function iniciar(SurgicalBooking $surgicalBooking): JsonResponse
     {
         return $this->evento($this->service->iniciar($surgicalBooking));

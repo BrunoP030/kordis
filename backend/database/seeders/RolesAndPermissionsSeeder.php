@@ -17,10 +17,11 @@ class RolesAndPermissionsSeeder extends Seeder
         // + permissões finas de ação dentro de cada módulo.
         $permissoes = [
             'dashboard.visualizar',
-            'tarefas.criar',
-            'centro-cirurgico.visualizar', 'centro-cirurgico.gerenciar',
+            // Exclusões: só o Administrador (nenhum outro perfil recebe estas permissões).
+            'tarefas.criar', 'tarefas.excluir',
+            'centro-cirurgico.visualizar', 'centro-cirurgico.gerenciar', 'centro-cirurgico.excluir',
             'leitos.visualizar', 'leitos.gerenciar',
-            'prontuarios.visualizar', 'prontuarios.criar', 'prontuarios.editar',
+            'prontuarios.visualizar', 'prontuarios.criar', 'prontuarios.editar', 'prontuarios.excluir',
             'pacientes.visualizar', 'pacientes.criar', 'pacientes.editar', 'pacientes.excluir',
             'usuarios.gerenciar',
             'cadastros.gerenciar',

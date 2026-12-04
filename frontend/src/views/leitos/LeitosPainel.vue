@@ -36,15 +36,49 @@ const leitosBuscados = computed(() => {
     [l.Codigo, l.Paciente, l.Medico, l.Setor, l.Andar].some((campo) => normalizar(campo).includes(termo))
   )
 })
+
+// ---------- Filtro por andar e setor ----------
+const filtroAndar = ref('todos')
+const filtroSetor = ref('todos')
+
+// Andares e setores existentes nos leitos, na ordem do hospital.
+const andares = computed(() => {
+  const mapa = new Map()
+  for (const l of leitos.value) {
+    if (l.SetorId && !mapa.has(l.Andar)) mapa.set(l.Andar, l.AndarNumero)
+  }
+  return [...mapa.entries()].sort((a, b) => a[1] - b[1]).map(([nome]) => nome)
+})
+const setoresDoAndar = computed(() => {
+  const mapa = new Map()
+  for (const l of leitos.value) {
+    if (!l.SetorId || (filtroAndar.value !== 'todos' && l.Andar !== filtroAndar.value)) continue
+    if (!mapa.has(l.SetorId)) mapa.set(l.SetorId, { id: l.SetorId, nome: l.Setor, ordem: l.AndarNumero })
+  }
+  return [...mapa.values()].sort((a, b) => a.ordem - b.ordem || a.nome.localeCompare(b.nome, 'pt-BR'))
+})
+function escolherAndar(andar) {
+  filtroAndar.value = andar
+  filtroSetor.value = 'todos' // o setor escolhido pode não pertencer ao novo andar
+}
+
+// A busca e o andar/setor valem para todos os botões de status (as contagens acompanham).
+const leitosDoLocal = computed(() =>
+  leitosBuscados.value.filter((l) =>
+    (filtroAndar.value === 'todos' || l.Andar === filtroAndar.value) &&
+    (filtroSetor.value === 'todos' || l.SetorId === filtroSetor.value)
+  )
+)
+const contagemAndar = (andar) => leitosBuscados.value.filter((l) => andar === 'todos' ? true : l.Andar === andar).length
 const contagem = computed(() => ({
-  todos: leitosBuscados.value.length,
-  ...Object.fromEntries(Object.keys(STATUS).map((s) => [s, leitosBuscados.value.filter((l) => l.Status === s).length])),
+  todos: leitosDoLocal.value.length,
+  ...Object.fromEntries(Object.keys(STATUS).map((s) => [s, leitosDoLocal.value.filter((l) => l.Status === s).length])),
 }))
-const comCirurgia = computed(() => leitosBuscados.value.filter((l) => l.Cirurgia).length)
+const comCirurgia = computed(() => leitosDoLocal.value.filter((l) => l.Cirurgia).length)
 const leitosFiltrados = computed(() => {
-  if (filtro.value === 'todos') return leitosBuscados.value
-  if (filtro.value === 'cirurgia') return leitosBuscados.value.filter((l) => l.Cirurgia)
-  return leitosBuscados.value.filter((l) => l.Status === filtro.value)
+  if (filtro.value === 'todos') return leitosDoLocal.value
+  if (filtro.value === 'cirurgia') return leitosDoLocal.value.filter((l) => l.Cirurgia)
+  return leitosDoLocal.value.filter((l) => l.Status === filtro.value)
 })
 
 // ---------- Ligação com o Centro Cirúrgico ----------
@@ -233,6 +267,33 @@ async function salvar() {
       </div>
     </div>
 
+    <div class="filtros filtros-local" role="group" aria-label="Filtrar leitos por andar">
+      <span class="filtros-rotulo"><span class="material-icons" aria-hidden="true">apartment</span>Andar</span>
+      <button class="filtro" :class="{ ativo: filtroAndar === 'todos' }" type="button" @click="escolherAndar('todos')">
+        Todos <span class="contagem">{{ contagemAndar('todos') }}</span>
+      </button>
+      <button
+        v-for="andar in andares"
+        :key="andar"
+        class="filtro"
+        :class="{ ativo: filtroAndar === andar }"
+        type="button"
+        @click="escolherAndar(andar)"
+      >{{ andar }} <span class="contagem">{{ contagemAndar(andar) }}</span></button>
+    </div>
+    <div v-if="setoresDoAndar.length > 1" class="filtros filtros-local" role="group" aria-label="Filtrar leitos por setor">
+      <span class="filtros-rotulo"><span class="material-icons" aria-hidden="true">account_tree</span>Setor</span>
+      <button class="filtro" :class="{ ativo: filtroSetor === 'todos' }" type="button" @click="filtroSetor = 'todos'">Todos</button>
+      <button
+        v-for="setor in setoresDoAndar"
+        :key="setor.id"
+        class="filtro"
+        :class="{ ativo: filtroSetor === setor.id }"
+        type="button"
+        @click="filtroSetor = setor.id"
+      >{{ setor.nome }}</button>
+    </div>
+
     <p v-if="erro" class="erro" role="alert">{{ erro }}</p>
     <p v-if="!carregando && !leitosFiltrados.length" class="vazio">
       {{ busca ? `Nenhum leito encontrado para "${busca}".` : 'Nenhum leito para exibir.' }}
@@ -417,6 +478,9 @@ async function salvar() {
 }
 .filtro.ativo { color: var(--kordis-text-on-navy); background: var(--kordis-navy-800); border-color: var(--kordis-navy-800); }
 .contagem { font-weight: 700; }
+.filtros-local { align-items: center; margin-bottom: 12px; }
+.filtros-rotulo { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; font-size: 12px; font-weight: 700; color: var(--kordis-navy-900); }
+.filtros-rotulo .material-icons { font-size: 18px; }
 .bolinha { width: 8px; height: 8px; border-radius: 50%; }
 .filtro-disponivel .bolinha { background: var(--kordis-task-concluido); }
 .filtro-ocupado .bolinha { background: var(--kordis-status-agendado-dot); }

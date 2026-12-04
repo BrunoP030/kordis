@@ -16,6 +16,10 @@ export default {
     return data
   },
 
+  async excluir(id) {
+    await api.delete(`/surgical-bookings/${id}`)
+  },
+
   // acao: 'iniciar' | 'finalizar' | 'liberar-sala' | 'cancelar'
   async executarAcao(id, acao, corpo = {}) {
     const { data } = await api.post(`/surgical-bookings/${id}/${acao}`, corpo)

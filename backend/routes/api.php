@@ -57,6 +57,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/patients/{patient}', [PatientController::class, 'destroy'])->middleware('permission:pacientes.excluir');
 
     Route::get('/surgical-bookings', [SurgicalBookingController::class, 'index'])->middleware('permission:centro-cirurgico.visualizar');
+    Route::delete('/surgical-bookings/{surgicalBooking}', [SurgicalBookingController::class, 'destroy'])->middleware('permission:centro-cirurgico.excluir');
     Route::get('/surgical-rooms', [SurgicalBookingController::class, 'salas'])->middleware('permission:centro-cirurgico.visualizar');
     Route::middleware('permission:centro-cirurgico.gerenciar')->group(function () {
         Route::post('/surgical-bookings', [SurgicalBookingController::class, 'store']);
@@ -75,9 +76,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/nursing-tasks', [NursingTaskController::class, 'index'])->middleware('permission:dashboard.visualizar');
     Route::post('/nursing-tasks', [NursingTaskController::class, 'store'])->middleware('permission:tarefas.criar');
     Route::put('/nursing-tasks/{nursingTask}', [NursingTaskController::class, 'update'])->middleware('permission:tarefas.criar');
+    Route::delete('/nursing-tasks/{nursingTask}', [NursingTaskController::class, 'destroy'])->middleware('permission:tarefas.excluir');
     Route::put('/nursing-tasks/{nursingTask}/status', [NursingTaskController::class, 'atualizarStatus'])->middleware('permission:dashboard.visualizar');
 
     Route::get('/clinical-records/patients', [ClinicalRecordController::class, 'pacientes'])->middleware('permission:prontuarios.visualizar');
     Route::get('/patients/{patient}/clinical-records', [ClinicalRecordController::class, 'index'])->middleware('permission:prontuarios.visualizar');
+    Route::delete('/clinical-records/{clinicalRecord}', [ClinicalRecordController::class, 'destroy'])->middleware('permission:prontuarios.excluir');
     Route::post('/patients/{patient}/clinical-records', [ClinicalRecordController::class, 'store'])->middleware('permission:prontuarios.criar');
 });
