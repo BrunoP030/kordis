@@ -13,13 +13,31 @@ kordis/
 
 | Módulo | Rota | Permissão | O que faz |
 |---|---|---|---|
-| Dashboard | `/dashboard` | `dashboard.visualizar` | Kanban de tarefas de enfermagem (A fazer / Em andamento / Concluído), com categorias e prioridade. Atualiza em tempo real. |
-| Centro Cirúrgico | `/centro-cirurgico` | `centro-cirurgico.visualizar` | Agenda e painel das salas cirúrgicas: agendar, editar, iniciar, finalizar, liberar sala e cancelar cirurgias. Tempo real. |
-| Leitos | `/leitos` | `leitos.visualizar` | Painel de leitos (ocupado / limpeza / disponível) e troca de status. |
+| Início | `/` | autenticado | Próximos compromissos conforme o perfil, ocupação geral e análise da S.A.I.R. |
+| Painel | `/painel` | `dashboard.visualizar` | Fluxo de atividades da enfermagem em Kanban (Pendente / Em andamento / Concluído), com categorias e prioridade. Busca, filtro por andar e tempo real. O Administrador pode excluir atividades. |
+| Centro Cirúrgico | `/centro-cirurgico` | `centro-cirurgico.visualizar` | Agenda e painel das salas cirúrgicas: agendar (com leito de origem e de destino), editar, iniciar, finalizar, liberar sala e cancelar. O Administrador pode excluir agendamentos. Tempo real. |
+| Leitos | `/leitos` | `leitos.visualizar` | Acompanhamento de leitos (vago / ocupado / higienização / cirurgia) com busca e filtros por andar e setor, troca de status e a situação da cirurgia ligada a cada leito. |
 | Cadastro | `/cadastros` | `cadastros.gerenciar` | Grid com inserir, editar e excluir dos cadastros de apoio: cargos, funcionários, especialidades, prioridades, categorias, tipos de prontuário, alergias, pacientes e alergias dos pacientes. Campos FK viram combobox só com registros ativos; campos 0/1 viram Sim/Não (padrão Sim). |
-| Prontuários | `/prontuarios` | `prontuarios.visualizar` | Busca de pacientes e histórico clínico em linha do tempo, com filtro por tipo. O botão **Adicionar Prontuário** (permissão `prontuarios.criar`) registra evolução, prescrição, exame, procedimento ou alta. |
+| Prontuários | `/prontuarios` | `prontuarios.visualizar` | Busca de pacientes (só consulta o servidor quando há texto digitado) e histórico clínico em linha do tempo, com filtro por tipo. **Novo Registro** (`prontuarios.criar`) registra evolução, prescrição, exame, procedimento ou alta; o Administrador (`prontuarios.excluir`) pode excluir registros. |
 
 > O módulo de Chat Interno foi removido do escopo e não será implementado por enquanto.
+
+### Centro Cirúrgico ↔ Leitos
+
+Uma cirurgia pode ter **leito de origem** (de onde o paciente sai) e **leito de destino** (pós-operatório). A tela de Leitos mostra isso em cada card:
+
+- origem: "Vai para cirurgia às 18:00" → "Paciente em cirurgia";
+- destino: "Reservado para pós-operatório", "Aguardando paciente da cirurgia".
+
+Ao **finalizar** a cirurgia, o paciente passa para o leito de destino e o de origem vai para higienização (o que abre a atividade no Painel). Sem destino, o paciente volta ao mesmo leito. Se o destino for ocupado antes disso, a finalização é bloqueada com aviso. A agenda guarda só o identificador reduzido do paciente (iniciais + prontuário), por LGPD.
+
+### S.A.I.R. (previsão de gargalos)
+
+Analisa a operação por andar e setor (ocupação e ocupação projetada, higienização atrasada, tarefas pendentes, cirurgias atrasadas, leitos reservados, pós-operatório sem leito de destino, altas previstas) e mostra o resultado no semáforo da barra superior e na tela Início.
+
+- Com `ANTHROPIC_API_KEY` configurada, usa o modelo **Claude Haiku 5.5** (`claude-haiku-5-5`) pela API da Anthropic. Sem chave, desligada ou se a API falhar, um motor de regras local devolve o mesmo formato de resposta.
+- **LGPD:** só contagens e percentuais agregados por andar/setor saem do servidor, por uma lista fechada de campos (`SairAiService::sanitizarEntrada`). Nunca vão nome, iniciais, prontuário, CPF, leito ligado a paciente ou procedimento.
+- Economia: a IA só é chamada se as regras locais veem algum problema; a resposta fica em cache (`SAIR_AI_CACHE_TTL`) e há no máximo uma chamada por intervalo (`SAIR_AI_INTERVALO_MIN`).
 
 ### Tempo real
 
@@ -36,7 +54,7 @@ Definidos em `backend/database/seeders/RolesAndPermissionsSeeder.php` (Spatie Pe
 
 | Perfil | Acesso |
 |---|---|
-| Administrador | Todas as permissões |
+| Administrador | Todas as permissões; é o único com as de exclusão (`tarefas.excluir`, `centro-cirurgico.excluir`, `prontuarios.excluir`) |
 | medico | Dashboard, prontuários (ver/criar/editar), centro cirúrgico completo |
 | enfermeiro | Dashboard, criar tarefas, leitos completo, centro cirúrgico (leitura), prontuários (leitura) |
 | limpeza | Dashboard (só higienização) e leitos (leitura) |
@@ -51,14 +69,19 @@ Autenticação via Laravel Sanctum. Todas as rotas abaixo exigem `auth:sanctum` 
 |---|---|---|
 | POST | `/api/login`, `/api/logout` · GET `/api/me` | Sessão e usuário logado |
 | GET/POST/PUT/DELETE | `/api/patients[/{id}]` | CRUD de pacientes |
-| GET | `/api/clinical-records/patients` | Pacientes para o módulo de prontuários (com busca) |
+| GET | `/api/clinical-records/patients` | Pacientes para o módulo de prontuários; só retorna com `busca` de 2+ letras |
 | GET/POST | `/api/patients/{id}/clinical-records` | Histórico e criação de registros clínicos |
-| GET/POST/PUT | `/api/surgical-bookings[/{id}]` | Agenda cirúrgica |
+| GET/POST/PUT | `/api/surgical-bookings[/{id}]` | Agenda cirúrgica (aceita `leito_id` e `leito_destino_id`) |
+| DELETE | `/api/surgical-bookings/{id}` | Exclui o agendamento (`centro-cirurgico.excluir`) |
 | POST | `/api/surgical-bookings/{id}/iniciar \| finalizar \| liberar-sala \| cancelar` | Ciclo da cirurgia |
 | GET/POST/PUT | `/api/surgical-rooms[/{id}]` | Salas cirúrgicas |
 | GET · PUT | `/api/beds` · `/api/beds/{id}/status` | Leitos |
-| GET/POST · PUT | `/api/nursing-tasks` · `/api/nursing-tasks/{id}/status` | Tarefas de enfermagem |
-| GET | `/api/opcoes` | Cadastros de apoio para os seletores: prioridades, categorias, especialidades, tipos de prontuário (ativos) e leitos |
+| GET/POST · PUT · DELETE | `/api/nursing-tasks` · `/api/nursing-tasks/{id}[/status]` | Tarefas de enfermagem; a exclusão exige `tarefas.excluir` |
+| DELETE | `/api/clinical-records/{id}` | Exclui um registro clínico (`prontuarios.excluir`) |
+| GET | `/api/sair/status` | Análise da S.A.I.R. (qualquer usuário autenticado) |
+| GET | `/api/inicio` | Dados da tela Início |
+| GET/POST/PUT/DELETE | `/api/floors`, `/api/sectors`, `/api/beds` | Andares, setores e leitos (`cadastros.gerenciar`) |
+| GET | `/api/opcoes` | Cadastros de apoio para os seletores: prioridades, categorias, especialidades, tipos de prontuário, andares, funcionários (ativos) e leitos |
 | GET · GET/POST · PUT/DELETE | `/api/cadastros` · `/api/cadastros/{recurso}` · `/api/cadastros/{recurso}/{id}` | Definições e CRUD da tela Cadastro (`cadastros.gerenciar`); `/api/cadastros/{recurso}/opcoes` lista só os ativos |
 | GET | `/api/opcoes/pacientes` | Pacientes para os seletores de leito e tarefa (`leitos.gerenciar` ou `tarefas.criar`) |
 
@@ -93,6 +116,7 @@ A convenção também fica gravada no comentário de cada coluna (`COMMENT ON CO
 | `prontuarios` | `paciente_id` · `tipo_prontuario_id` · `autor_id` | `pacientes.id` · `tipos_prontuario.id` · `users.id` |
 | `salas_cirurgicas` | `especialidade_id` | `especialidades.id` |
 | `agendamentos_cirurgicos` | `surgical_room_id` | `salas_cirurgicas.id` |
+| `agendamentos_cirurgicos` | `leito_id` · `leito_destino_id` | `leitos.id` (origem · destino do pós-operatório) |
 | `tarefas_enfermagem` | `prioridade_id` · `categoria_id` | `prioridades.id` · `categorias.id` |
 | `tarefas_enfermagem` | `leito_id` · `paciente_id` · `responsavel_id` | `leitos.id` · `pacientes.id` · `funcionarios.id` |
 | `users` | `funcionario_id` | `funcionarios.id` (dados da pessoa: CPF, registro profissional etc.) |
@@ -140,6 +164,7 @@ CREATE DATABASE kordis_db;
 cd backend
 composer install
 cp .env.example .env     # ajuste as credenciais do banco e as chaves REVERB_*
+                         # opcional: ANTHROPIC_API_KEY para a S.A.I.R. usar o Claude
 php artisan key:generate
 php artisan migrate --seed
 php artisan serve        # http://localhost:8000
@@ -150,6 +175,8 @@ Em terminais separados, para o tempo real e as filas (`QUEUE_CONNECTION=database
 php artisan reverb:start   # WebSocket em localhost:8080
 php artisan queue:work
 ```
+
+**S.A.I.R. com IA:** crie uma chave em console.anthropic.com (a API é cobrada à parte de qualquer assinatura do claude.ai) e coloque em `ANTHROPIC_API_KEY` no `.env`. As demais variáveis (`SAIR_AI_*`) já vêm com o padrão no `.env.example`. No Windows, o PHP precisa de um bundle de certificados para falar com a API: baixe `cacert.pem` (curl.se/ca/cacert.pem) e aponte `curl.cainfo` e `openssl.cafile` para ele no `php.ini`. Nunca versione o `.env`.
 
 ### Frontend
 ```bash
@@ -191,6 +218,7 @@ Se houver backend: `Migration` → `Model` → `Request` → `Service` → `Pres
 ## Próximos passos
 
 - Edição de registros clínicos (permissão `prontuarios.editar` já existe, sem endpoint).
+- Broadcast dos leitos (hoje a tela de Leitos acompanha o Centro Cirúrgico em tempo real e consulta o servidor a cada 30 s para o restante).
 - Cadastro de usuários (login e perfis) pela interface; hoje só pelo seeder.
 - Testes automatizados de backend e frontend.
 - Chat Interno: fora do escopo atual.
