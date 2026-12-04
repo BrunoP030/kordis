@@ -10,6 +10,7 @@ use App\Models\Floor;
 use App\Models\Funcionario;
 use App\Models\Patient;
 use App\Models\Prioridade;
+use App\Models\Procedimento;
 use App\Models\TipoProntuario;
 use App\Models\User;
 use App\Support\Identificador;
@@ -28,6 +29,7 @@ class OpcoesController extends Controller
             'Prioridades' => Prioridade::orderByRaw("case nome when 'Crítica' then 1 when 'Alta' then 2 when 'Média' then 3 when 'Baixa' then 4 else 5 end")->orderBy('id')->get()->map($opcao),
             'Categorias' => Categoria::orderBy('id')->get()->map($opcao),
             'Especialidades' => Especialidade::where('ativo', SimNao::SIM)->orderBy('nome')->get()->map($opcao),
+            'Procedimentos' => Procedimento::where('ativo', SimNao::SIM)->orderBy('nome')->get()->map($opcao),
             'TiposProntuario' => TipoProntuario::where('status', SimNao::SIM)->orderBy('id')->get()->map($opcao),
             'Medicos' => User::role('medico')->where('ativo', SimNao::SIM)->orderBy('name')->get()->map(fn (User $u) => ['Id' => $u->id, 'Nome' => $u->name]),
             'Leitos' => Bed::with(['sector', 'paciente'])->orderBy('codigo')->get()->map(fn (Bed $l) => [

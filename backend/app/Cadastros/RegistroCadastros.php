@@ -12,6 +12,7 @@ use App\Models\Funcionario;
 use App\Models\PacienteAlergia;
 use App\Models\Patient;
 use App\Models\Prioridade;
+use App\Models\Procedimento;
 use App\Models\Sector;
 use App\Models\TipoProntuario;
 use App\Support\SimNao;
@@ -121,6 +122,19 @@ final class RegistroCadastros
                 'ativo' => 'ativo',
                 'campos' => [
                     self::campo('nome', 'Nome', 'texto', obrigatorio: true, max: 80, unico: true),
+                    self::campo('descricao', 'Descrição', 'texto', max: 255),
+                    self::campo('ativo', 'Ativo', 'simnao'),
+                ],
+            ],
+            // Procedimentos oferecidos na agenda do Centro Cirúrgico.
+            'procedimentos' => [
+                'titulo' => 'Procedimentos',
+                'singular' => 'procedimento',
+                'modelo' => Procedimento::class,
+                'rotulo' => 'nome',
+                'ativo' => 'ativo',
+                'campos' => [
+                    self::campo('nome', 'Nome', 'texto', obrigatorio: true, max: 120, unico: true),
                     self::campo('descricao', 'Descrição', 'texto', max: 255),
                     self::campo('ativo', 'Ativo', 'simnao'),
                 ],

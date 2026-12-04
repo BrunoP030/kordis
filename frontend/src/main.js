@@ -4,6 +4,7 @@ import { registerLicense } from '@syncfusion/ej2-base'
 import App from './App.vue'
 import router from './router'
 import './style.css'
+import './config/localizacao'
 
 // Licença Syncfusion (community ou comercial):
 // https://www.syncfusion.com/account/manage-trials/downloads

@@ -64,16 +64,13 @@ const ANESTESIAS = [
   { valor: 'bloqueio', texto: 'Bloqueio regional' },
   { valor: 'local', texto: 'Local' },
 ]
-const PROCEDIMENTOS = [
-  'Apendicectomia',
-  'Artroplastia de joelho',
-  'Cesariana',
-  'Colecistectomia videolaparoscópica',
-  'Herniorrafia',
-  'Histerectomia',
-  'Mamoplastia',
-  'Osteossíntese',
-]
+// Procedimentos vêm do cadastro (menu Cadastro > Procedimentos), recarregados a cada abertura do formulário.
+const procedimentosCadastro = ref([])
+// Cirurgia antiga com procedimento fora do cadastro: mantém o valor para não perdê-lo na edição.
+const procedimentosOpcoes = computed(() => {
+  const atual = form.procedimento
+  return atual && !procedimentosCadastro.value.includes(atual) ? [atual, ...procedimentosCadastro.value] : procedimentosCadastro.value
+})
 // Pacientes ativos ou internados do cadastro. LGPD: a lista mostra o nome só para escolher;
 // a agenda grava e exibe apenas o identificador (iniciais + nº do prontuário).
 const pacientesAtivos = ref([])
@@ -96,9 +93,11 @@ const pacientesOpcoes = computed(() => {
 const leitosCadastro = ref([])
 async function carregarLeitos() {
   try {
-    leitosCadastro.value = (await opcoesService.cadastros({ recarregar: true })).Leitos ?? []
+    const dados = await opcoesService.cadastros({ recarregar: true })
+    leitosCadastro.value = dados.Leitos ?? []
+    procedimentosCadastro.value = (dados.Procedimentos ?? []).map((p) => p.Nome)
   } catch {
-    erros.geral = 'Não foi possível carregar a lista de leitos.'
+    erros.geral = 'Não foi possível carregar as listas de leitos e procedimentos.'
   }
 }
 const ROTULO_LEITO = { disponivel: 'Vago', limpeza: 'Aguardando higienização', ocupado: 'Ocupado' }
@@ -178,6 +177,12 @@ const dataFormatada = computed(() =>
   dataSelecionada.value.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })
 )
 const ehHoje = computed(() => dataSelecionada.value.toDateString() === new Date().toDateString())
+
+// A agenda mostra as 24 h; ao abrir, rola até as 07:00 para o expediente ficar à vista.
+const agendaRef = ref(null)
+function rolarParaExpediente() {
+  setTimeout(() => agendaRef.value?.ej2Instances?.scrollTo('07:00'), 0)
+}
 
 const eventSettings = computed(() => ({
   dataSource: reservas.value,
@@ -536,6 +541,7 @@ async function trocarSala(sala) {
       </p>
 
       <ejs-schedule
+        ref="agendaRef"
         class="agenda"
         height="620px"
         currentView="Day"
@@ -543,7 +549,7 @@ async function trocarSala(sala) {
         :showHeaderBar="false"
         timeFormat="HH:mm"
         :readonly="true"
-        startHour="07:00"
+        startHour="00:00"
         endHour="24:00"
         :workHours="{ highlight: true, start: '07:00', end: '19:00' }"
         :timeScale="{ enable: true, interval: 60, slotCount: 2 }"
@@ -552,6 +558,7 @@ async function trocarSala(sala) {
         :eventClick="aoClicarEvento"
         :cellClick="aoClicarCelula"
         :popupOpen="aoAbrirPopup"
+        :created="rolarParaExpediente"
       >
         <e-views><e-view option="Day" /></e-views>
         <e-resources>
@@ -625,9 +632,11 @@ async function trocarSala(sala) {
           <label class="campo">Procedimento *
             <ejs-combobox
               v-model="form.procedimento"
-              :dataSource="PROCEDIMENTOS"
+              :dataSource="procedimentosOpcoes"
               :allowFiltering="true"
-              placeholder="Selecione ou digite o procedimento"
+              :allowCustom="false"
+              noRecordsTemplate="Nenhum procedimento cadastrado. Inclua em Cadastro > Procedimentos."
+              placeholder="Selecione o procedimento"
             />
             <span v-if="erros.procedimento" class="campo-erro">{{ erros.procedimento }}</span>
           </label>

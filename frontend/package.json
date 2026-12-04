@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@syncfusion/ej2-base": "^35.1.37",
+    "@syncfusion/ej2-cldr-data": "^35.2.12",
+    "@syncfusion/ej2-locale": "^35.2.12",
     "@syncfusion/ej2-tailwind-theme": "^35.1.46",
     "@syncfusion/ej2-vue-buttons": "^35.1.41",
     "@syncfusion/ej2-vue-calendars": "^35.1.43",
