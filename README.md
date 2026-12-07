@@ -51,6 +51,18 @@ Eventos transmitidos por broadcasting (Reverb) e consumidos no frontend por `ser
 
 A autorização dos canais está em `backend/routes/channels.php`. O perfil `limpeza` só recebe os cards de higienização.
 
+### Notificações (sininho)
+
+Avisos na barra superior, sem dados de paciente. Quem fez a ação não é avisado dela.
+
+| Aviso | Quem recebe |
+|---|---|
+| Leito aguardando higienização | perfil `limpeza` |
+| Higienização concluída | perfil `enfermeiro` |
+| Cirurgia agendada, alterada ou cancelada | quem tem `centro-cirurgico.gerenciar` |
+
+O envio passa pelo job `EnviarAviso`. Por padrão roda na própria requisição (`NOTIFICACOES_FILA=sync`). Com `database` ou `sqs`, é preciso manter `php artisan queue:work` ligado.
+
 ### Perfis e permissões
 
 Definidos em `backend/database/seeders/RolesAndPermissionsSeeder.php` (Spatie Permission):

@@ -20,6 +20,11 @@ Route::middleware(['auth:sanctum', 'ativo'])->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
 
+    // Sininho: avisos do próprio usuário.
+    Route::get('/notificacoes', [\App\Http\Controllers\Api\NotificacaoController::class, 'index']);
+    Route::post('/notificacoes/lidas', [\App\Http\Controllers\Api\NotificacaoController::class, 'marcarTodas']);
+    Route::post('/notificacoes/{id}/lida', [\App\Http\Controllers\Api\NotificacaoController::class, 'marcarLida'])->whereUuid('id');
+
     // Listas de apoio para os seletores (prioridades, categorias, especialidades, tipos de prontuário, leitos).
     Route::get('/opcoes', [OpcoesController::class, 'index']);
     Route::get('/opcoes/pacientes', [OpcoesController::class, 'pacientes'])->middleware('permission:leitos.gerenciar|tarefas.criar|centro-cirurgico.gerenciar');

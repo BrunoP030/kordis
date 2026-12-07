@@ -18,6 +18,7 @@
 
     <div class="topbar__direita">
       <SairStatusWidget v-if="authStore.usuario" />
+      <NotificacoesSino v-if="authStore.usuario" :key="authStore.usuario.id" />
 
       <div v-if="authStore.usuario" ref="raiz" class="topbar__menu">
         <button
@@ -60,6 +61,7 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
 import { useUiStore } from '../../stores/ui'
 import SairStatusWidget from './SairStatusWidget.vue'
+import NotificacoesSino from './NotificacoesSino.vue'
 
 const authStore = useAuthStore()
 const ui = useUiStore()

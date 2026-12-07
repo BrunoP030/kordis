@@ -35,6 +35,11 @@ return [
         ],
     ],
 
+    // Avisos do sininho: "sync" envia na hora; "database" ou "sqs" mandam para a fila (exige queue:work).
+    'notificacoes' => [
+        'fila' => env('NOTIFICACOES_FILA', 'sync'),
+    ],
+
     /*
     | S.A.I.R. — previsão de gargalos operacionais por Andar e Setor.
     | Provedor padrão: OpenAI (token em SAIR_AI_API_KEY). Alternativa: Claude/Anthropic

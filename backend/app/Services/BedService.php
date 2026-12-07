@@ -105,6 +105,11 @@ class BedService
 
         LeitosAtualizados::publicar();
 
+        // Liberado direto pela tela de Leitos: a higienização também terminou.
+        if ($statusAnterior === 'limpeza' && $novoStatus === 'disponivel') {
+            app(AvisoService::class)->higienizacaoConcluida($leito);
+        }
+
         $leito->refresh()->load(['responsavel', 'paciente', 'medico', 'sector.floor']);
 
         return $this->anexarCirurgias(new Collection([$leito]))->first();

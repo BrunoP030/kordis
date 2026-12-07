@@ -23,6 +23,7 @@ class SurgicalBookingService
     public function __construct(
         private readonly SurgicalBookingPresenter $presenter,
         private readonly BedService $leitos,
+        private readonly AvisoService $avisos,
     ) {}
 
     /** Cirurgias do dia (status "atrasado" é calculado na leitura). */
@@ -60,15 +61,24 @@ class SurgicalBookingService
         $dados['criado_por'] = Auth::id();
         $dados = $this->preencherPaciente($dados);
 
-        return $this->publicar(SurgicalBooking::create($dados)->refresh());
+        $booking = $this->publicar(SurgicalBooking::create($dados)->refresh());
+        $this->avisos->cirurgiaAgendada($booking);
+
+        return $booking;
     }
 
     public function atualizar(SurgicalBooking $booking, array $dados): SurgicalBooking
     {
         $this->exigirStatus($booking, ['agendado'], 'Só é possível editar cirurgias agendadas.');
         $booking->update($this->preencherPaciente($dados));
+        $mudou = $booking->wasChanged(); // salvar sem alterar nada não gera aviso
 
-        return $this->publicar($booking->refresh());
+        $booking = $this->publicar($booking->refresh());
+        if ($mudou) {
+            $this->avisos->cirurgiaAlterada($booking);
+        }
+
+        return $booking;
     }
 
     public function iniciar(SurgicalBooking $booking): SurgicalBooking
@@ -105,7 +115,10 @@ class SurgicalBookingService
         $this->exigirStatus($booking, ['agendado'], 'Só é possível cancelar cirurgias agendadas.');
         $booking->update(['status' => 'cancelado', 'motivo_cancelamento' => $motivo]);
 
-        return $this->publicar($booking->refresh());
+        $booking = $this->publicar($booking->refresh());
+        $this->avisos->cirurgiaCancelada($booking);
+
+        return $booking;
     }
 
     /** Remove o agendamento (só o Administrador) e avisa as telas abertas (Leitos inclusive). */

@@ -18,7 +18,10 @@ class NursingTaskService
 {
     private const RELACOES = ['prioridade', 'categoria', 'paciente', 'leito.sector.floor', 'responsavel'];
 
-    public function __construct(private readonly NursingTaskPresenter $presenter) {}
+    public function __construct(
+        private readonly NursingTaskPresenter $presenter,
+        private readonly AvisoService $avisos,
+    ) {}
 
     /**
      * @return array<string, Collection<int, NursingTask>> tasks agrupadas nas 3 colunas
@@ -71,9 +74,12 @@ class NursingTaskService
 
         // Limpeza concluída: o leito que aguardava higienização volta para "Vago".
         if ($mudou && $novoStatus === 'concluido' && $task->ehHigienizacao() && $task->leito_id) {
-            Bed::where('id', $task->leito_id)->where('status', 'limpeza')->update([
+            $liberados = Bed::where('id', $task->leito_id)->where('status', 'limpeza')->update([
                 'status' => 'disponivel', 'responsavel_id' => null, 'updated_at' => now(),
             ]);
+            if ($liberados) {
+                $this->avisos->higienizacaoConcluida(Bed::find($task->leito_id));
+            }
             LeitosAtualizados::publicar(); // higienização concluída: o leito voltou a ficar vago
         }
 
@@ -83,8 +89,11 @@ class NursingTaskService
     /** Abre (na coluna "Pendente") a tarefa de higienização do leito, sem duplicar se já houver uma aberta. */
     public function abrirHigienizacao(Bed $leito): NursingTask
     {
-        return $this->higienizacaoAberta($leito)
-            ?? $this->criar([
+        if ($aberta = $this->higienizacaoAberta($leito)) {
+            return $aberta;
+        }
+
+        $tarefa = $this->criar([
                 'titulo' => "Higienização {$leito->codigo}",
                 'descricao' => 'Leito aguardando higienização',
                 'prioridade_id' => Prioridade::where('nome', Prioridade::MEDIA)->value('id'),
@@ -92,7 +101,10 @@ class NursingTaskService
                 'leito_id' => $leito->id,
                 // Já nasce com a equipe de limpeza como responsável (inclusive quando vem do Centro Cirúrgico).
                 'responsavel_id' => $this->responsavelDaLimpeza(),
-            ]);
+        ]);
+        $this->avisos->leitoAguardandoLimpeza($leito);
+
+        return $tarefa;
     }
 
     /** Funcionário ativo da equipe de limpeza: o do usuário com perfil "limpeza" ou, na falta, o de cargo "limpeza". */
