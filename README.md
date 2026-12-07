@@ -6,6 +6,7 @@ Monorepo: **Laravel 11 (API/webservice)** + **PostgreSQL** + **Vue 3 + Syncfusio
 kordis/
 ├── backend/     → Laravel: TODA a lógica de negócio (webservice puro, só JSON)
 ├── frontend/    → Vue 3 + EJ2: só interface, consome o backend via /api
+├── docs/        → documentação complementar (ex.: infraestrutura de produção)
 └── README.md
 ```
 
@@ -152,6 +153,10 @@ frontend/src/{views, presenters, services, stores, components/layout, config, ro
 Os cadastros de apoio (prioridades, categorias, tipos de prontuário) são preenchidos pelas próprias migrations.
 
 Os seeders são idempotentes (`updateOrCreate` / `firstOrCreate`) e podem ser rodados individualmente, ex.: `php artisan db:seed --class=PatientSeeder`.
+
+## Produção (AWS)
+
+O Kordis roda em um servidor Amazon EC2 com Nginx, PHP-FPM, PostgreSQL e Reverb. Servidor, deploy (`~/atualizar.sh`), segurança, monitoramento no CloudWatch e backups estão descritos em [docs/INFRAESTRUTURA.md](docs/INFRAESTRUTURA.md).
 
 ## Setup local
 
