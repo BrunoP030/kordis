@@ -6,10 +6,16 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    private const TENTATIVAS_POR_CONTA = 5;
+    private const TENTATIVAS_POR_IP = 20;
+    private const BLOQUEIO_SEGUNDOS = 60;
+
     public function login(Request $request): JsonResponse
     {
         $credenciais = $request->validate([
@@ -17,9 +23,31 @@ class AuthController extends Controller
             'password' => ['required', 'string'],
         ]);
 
+        // Dois contadores de erros: um por conta (e-mail + IP) e um por IP, que pega quem testa vários e-mails.
+        $chaveConta = 'login:' . Str::lower($credenciais['email']) . '|' . $request->ip();
+        $chaveIp = 'login-ip:' . $request->ip();
+
+        foreach ([$chaveConta => self::TENTATIVAS_POR_CONTA, $chaveIp => self::TENTATIVAS_POR_IP] as $chave => $maximo) {
+            if (RateLimiter::tooManyAttempts($chave, $maximo)) {
+                $segundos = RateLimiter::availableIn($chave);
+
+                return response()->json(
+                    ['message' => "Muitas tentativas de login. Aguarde {$segundos} segundos e tente de novo."],
+                    429,
+                    ['Retry-After' => $segundos],
+                );
+            }
+        }
+
         if (! Auth::attempt($credenciais + ['ativo' => 1], remember: true)) {
+            RateLimiter::hit($chaveConta, self::BLOQUEIO_SEGUNDOS);
+            RateLimiter::hit($chaveIp, self::BLOQUEIO_SEGUNDOS);
+
             throw ValidationException::withMessages(['email' => 'Credenciais inválidas.']);
         }
+
+        // Quem acertou a senha não carrega os erros anteriores. O contador do IP continua valendo.
+        RateLimiter::clear($chaveConta);
 
         $request->session()->regenerate();
 

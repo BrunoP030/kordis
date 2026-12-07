@@ -82,10 +82,11 @@ async function entrar() {
     await authStore.login(email.value.trim(), senha.value)
     router.push(route.query.redirect ?? { name: 'inicio' })
   } catch (e) {
-    // 422 = credenciais recusadas; sem resposta = servidor fora do ar.
-    erro.value = e.response?.status === 422
-      ? 'E-mail ou senha inválidos.'
-      : 'Não foi possível conectar ao servidor. Tente novamente em instantes.'
+    // 422 = credenciais recusadas; 429 = muitas tentativas; sem resposta = servidor fora do ar.
+    const status = e.response?.status
+    if (status === 422) erro.value = 'E-mail ou senha inválidos.'
+    else if (status === 429) erro.value = e.response.data?.message ?? 'Muitas tentativas de login. Aguarde um minuto.'
+    else erro.value = 'Não foi possível conectar ao servidor. Tente novamente em instantes.'
   } finally {
     carregando.value = false
   }
