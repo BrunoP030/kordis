@@ -73,6 +73,16 @@ return [
             'replace_placeholders' => true,
         ],
 
+        // Log de auditoria (App\Services\AuditoriaService): arquivo próprio, um por dia, enviado ao CloudWatch.
+        // Nível fixo "info" para não ser cortado pelo LOG_LEVEL=error de produção.
+        'auditoria' => [
+            'driver' => 'daily',
+            'path' => storage_path('logs/auditoria.log'),
+            'level' => 'info',
+            'days' => env('LOG_AUDITORIA_DAYS', 90),
+            'replace_placeholders' => true,
+        ],
+
         'slack' => [
             'driver' => 'slack',
             'url' => env('LOG_SLACK_WEBHOOK_URL'),

@@ -103,6 +103,7 @@ Se a instância for interrompida e iniciada de novo, tudo volta sozinho em 1–2
 | `/var/www/kordis/frontend/.env` | Variáveis de build do Vue (**não versionado**) |
 | `/var/www/kordis/frontend/dist` | Frontend compilado, servido pelo Nginx |
 | `/var/www/kordis/backend/storage/logs/laravel-AAAA-MM-DD.log` | Log do Laravel, um arquivo por dia (mantém 14) |
+| `/var/www/kordis/backend/storage/logs/auditoria-AAAA-MM-DD.log` | Log de auditoria em JSON, um arquivo por dia (mantém 90) |
 | `/var/log/nginx/error.log` | Erros do Nginx |
 | `/var/log/kordis-reverb.log` | Saída do Reverb |
 | `/etc/nginx/sites-available/kordis` | Configuração do site |
@@ -132,6 +133,7 @@ Valores sensíveis ficam só no servidor. Principais diferenças em relação ao
 | `BROADCAST_CONNECTION` | `reverb` |
 | `REVERB_HOST` / `REVERB_PORT` / `REVERB_SCHEME` | `127.0.0.1` / `8080` / `http` (o Laravel fala direto com o Reverb) |
 | `LOG_STACK` / `LOG_LEVEL` | `daily` / `error` |
+| `AUDITORIA_DESTINO` | `arquivo` (é o padrão; não precisa constar no `.env`) |
 | `SAIR_AI_*`, `ANTHROPIC_API_KEY` | Configuração da S.A.I.R.; sem chave, usa as regras locais (sem custo) |
 
 **Frontend**
@@ -191,18 +193,29 @@ cd /var/www/kordis/backend && php artisan db:seed --class=RolesAndPermissionsSee
 
 **LGPD:** o `access.log` do Nginx **não** é enviado ao CloudWatch, porque a busca de pacientes vai na URL. Logs de erro do Laravel podem conter dados do banco e ficam armazenados nos EUA (us-east-1), o que conta como transferência internacional de dados. O acesso à conta AWS deve ser restrito.
 
+**Auditoria:** cada visualização ou alteração de paciente, prontuário e usuário, e cada login (inclusive senha errada e bloqueio), fica registrada no arquivo `auditoria-*.log` e é enviada ao CloudWatch, fora do servidor (`AUDITORIA_DESTINO=arquivo`). Se for preciso consultar pelo sistema, dá para gravar também na tabela `auditoria` (`banco` ou `ambos`), que só aceita inserção.
+
 ---
 
 ## 9. Monitoramento (Amazon CloudWatch)
 
 O agente do CloudWatch roda no servidor e envia:
 
-**Logs** (retenção de 30 dias)
+**Logs**
 
-| Grupo de logs | Origem |
-|---|---|
-| `/kordis/laravel` | `backend/storage/logs/laravel*.log` (erros da aplicação; entradas de várias linhas são agrupadas) |
-| `/kordis/nginx-erros` | `/var/log/nginx/error.log` |
+| Grupo de logs | Origem | Retenção |
+|---|---|---|
+| `/kordis/laravel` | `backend/storage/logs/laravel*.log` (erros da aplicação; entradas de várias linhas são agrupadas) | 30 dias |
+| `/kordis/nginx-erros` | `/var/log/nginx/error.log` | 30 dias |
+| `/kordis/auditoria` | `backend/storage/logs/auditoria*.log` (quem visualizou ou alterou pacientes, prontuários e usuários; logins) | 365 dias |
+
+Em produção a auditoria usa `AUDITORIA_DESTINO=arquivo`: os registros **não** vão para o banco, só para o arquivo e daí para o CloudWatch, que é o registro oficial (fora do servidor, 365 dias). Para consultar: **CloudWatch → Logs Insights**, grupo `/kordis/auditoria`, por exemplo:
+
+```
+fields @timestamp, @message
+| filter @message like /"paciente_id":45/
+| sort @timestamp desc
+``` Detalhes do que é auditado na seção "Auditoria (LGPD)" do README.
 
 **Métricas** (namespace `CWAgent`): uso de memória (`mem_used_percent`) e uso de disco da raiz (`disk_used_percent`).
 

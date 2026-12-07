@@ -63,6 +63,36 @@ Avisos na barra superior, sem dados de paciente. Quem fez a ação não é avisa
 
 O envio passa pelo job `EnviarAviso`. Por padrão roda na própria requisição (`NOTIFICACOES_FILA=sync`). Com `database` ou `sqs`, é preciso manter `php artisan queue:work` ligado.
 
+### Auditoria (LGPD)
+
+Registra **quem** fez **o quê**, em **qual registro**, **quando** e **de onde** (IP e navegador).
+
+O destino é escolhido em `AUDITORIA_DESTINO`:
+
+| Valor | Onde grava | Observação |
+|---|---|---|
+| `arquivo` (**padrão**) | `storage/logs/auditoria-AAAA-MM-DD.log` (JSON), enviado ao CloudWatch em produção | Nada vai para o banco: sem carga extra e o backup não cresce |
+| `banco` | Tabela `auditoria` | Permite consultar por SQL / montar tela no sistema |
+| `ambos` | Os dois | |
+
+A tabela `auditoria` é criada pela migration mesmo no modo `arquivo` (fica vazia), para poder trocar de modo sem deploy de código. Ela só aceita inserção: uma trigger do PostgreSQL recusa `UPDATE`, `DELETE` e `TRUNCATE`.
+
+| Ação | Como é capturada |
+|---|---|
+| Abrir os dados de um paciente ou o histórico clínico | middleware `auditar` nas rotas `GET /patients/{id}` e `GET /patients/{id}/clinical-records` |
+| Criar, alterar ou excluir paciente, prontuário ou alergia do paciente (em qualquer tela, inclusive Cadastro) | `AuditoriaObserver` nos models `Patient`, `ClinicalRecord` e `PacienteAlergia` |
+| Criar, alterar ou excluir usuário | middleware `auditar` nas rotas de `/users` |
+| Login, senha errada, login bloqueado e logout | `AuthController` |
+
+- **Sem conteúdo clínico:** em alterações, só os **nomes** dos campos (`detalhes.campos`), nunca os valores. Senhas nunca são gravadas.
+- **Só ações de usuários logados:** seeders e comandos de manutenção não geram registros.
+- **Acesso negado não conta como visualização:** só respostas de sucesso são auditadas.
+- **Falha na auditoria não derruba o atendimento:** o erro vai para o log do Laravel.
+- Os arquivos `auditoria-*.log` ficam `LOG_AUDITORIA_DAYS` dias no servidor (padrão 90); o histórico longo fica no CloudWatch.
+- Nos testes, `phpunit.xml` usa `AUDITORIA_DESTINO=banco` para consultar os registros sem criar arquivos.
+
+Para auditar outra rota: `->middleware('auditar:<recurso>,<parametro-da-rota>')`. A ação sai do método HTTP (GET = visualizou, POST = criou, PUT/PATCH = alterou, DELETE = excluiu).
+
 ### Perfis e permissões
 
 Definidos em `backend/database/seeders/RolesAndPermissionsSeeder.php` (Spatie Permission):

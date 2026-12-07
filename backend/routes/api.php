@@ -54,9 +54,10 @@ Route::middleware(['auth:sanctum', 'ativo'])->group(function () {
     Route::middleware('permission:usuarios.gerenciar')->prefix('users')->group(function () {
         Route::get('/', [UserController::class, 'index']);
         Route::get('/perfis', [UserController::class, 'perfis']);
-        Route::post('/', [UserController::class, 'store']);
-        Route::put('/{user}', [UserController::class, 'update']);
-        Route::delete('/{user}', [UserController::class, 'destroy']);
+        // auditar: criação, alteração (inclusive perfil e senha) e exclusão de usuários.
+        Route::post('/', [UserController::class, 'store'])->middleware('auditar:usuario');
+        Route::put('/{user}', [UserController::class, 'update'])->middleware('auditar:usuario,user');
+        Route::delete('/{user}', [UserController::class, 'destroy'])->middleware('auditar:usuario,user');
     });
 
     // S.A.I.R.: análise de gargalos por andar e setor (qualquer usuário autenticado).
@@ -66,7 +67,8 @@ Route::middleware(['auth:sanctum', 'ativo'])->group(function () {
     Route::get('/inicio', [InicioController::class, 'index']);
 
     Route::get('/patients', [PatientController::class, 'index'])->middleware('permission:pacientes.visualizar');
-    Route::get('/patients/{patient}', [PatientController::class, 'show'])->middleware('permission:pacientes.visualizar');
+    // auditar: registra quem abriu os dados do paciente (as gravações são auditadas pelo AuditoriaObserver).
+    Route::get('/patients/{patient}', [PatientController::class, 'show'])->middleware(['permission:pacientes.visualizar', 'auditar:paciente,patient']);
     Route::post('/patients', [PatientController::class, 'store'])->middleware('permission:pacientes.criar');
     Route::put('/patients/{patient}', [PatientController::class, 'update'])->middleware('permission:pacientes.editar');
     Route::delete('/patients/{patient}', [PatientController::class, 'destroy'])->middleware('permission:pacientes.excluir');
@@ -95,7 +97,7 @@ Route::middleware(['auth:sanctum', 'ativo'])->group(function () {
     Route::put('/nursing-tasks/{nursingTask}/status', [NursingTaskController::class, 'atualizarStatus'])->middleware('permission:dashboard.visualizar');
 
     Route::get('/clinical-records/patients', [ClinicalRecordController::class, 'pacientes'])->middleware('permission:prontuarios.visualizar');
-    Route::get('/patients/{patient}/clinical-records', [ClinicalRecordController::class, 'index'])->middleware('permission:prontuarios.visualizar');
+    Route::get('/patients/{patient}/clinical-records', [ClinicalRecordController::class, 'index'])->middleware(['permission:prontuarios.visualizar', 'auditar:prontuario,patient']);
     Route::put('/clinical-records/{clinicalRecord}', [ClinicalRecordController::class, 'update'])->middleware('permission:prontuarios.editar');
     Route::delete('/clinical-records/{clinicalRecord}', [ClinicalRecordController::class, 'destroy'])->middleware('permission:prontuarios.excluir');
     Route::post('/patients/{patient}/clinical-records', [ClinicalRecordController::class, 'store'])->middleware('permission:prontuarios.criar');

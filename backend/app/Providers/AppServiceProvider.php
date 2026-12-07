@@ -2,6 +2,10 @@
 
 namespace App\Providers;
 
+use App\Models\ClinicalRecord;
+use App\Models\PacienteAlergia;
+use App\Models\Patient;
+use App\Observers\AuditoriaObserver;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -19,6 +23,9 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // Log de auditoria dos dados de saúde (ver App\Observers\AuditoriaObserver).
+        Patient::observe(AuditoriaObserver::class);
+        ClinicalRecord::observe(AuditoriaObserver::class);
+        PacienteAlergia::observe(AuditoriaObserver::class);
     }
 }

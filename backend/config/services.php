@@ -40,6 +40,12 @@ return [
         'fila' => env('NOTIFICACOES_FILA', 'sync'),
     ],
 
+    // Log de auditoria: "arquivo" = só storage/logs/auditoria-*.log (vai ao CloudWatch, nada no banco);
+    // "banco" = só a tabela `auditoria`; "ambos" = os dois.
+    'auditoria' => [
+        'destino' => env('AUDITORIA_DESTINO', 'arquivo'),
+    ],
+
     /*
     | S.A.I.R. — previsão de gargalos operacionais por Andar e Setor.
     | Provedor padrão: OpenAI (token em SAIR_AI_API_KEY). Alternativa: Claude/Anthropic
